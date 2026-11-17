@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+langdetect
+pydantic
+python-multipart
+python-dotenv
+ocrspace
+requests
+openai

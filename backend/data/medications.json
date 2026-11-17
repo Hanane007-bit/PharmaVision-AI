@@ -1,0 +1,161 @@
+[
+    {
+        "name": "Doliprane 1000mg Comprimés",
+        "brand": "Doliprane",
+        "active_ingredient": "Paracétamol",
+        "dosage": "1000 mg",
+        "form": "Comprimés",
+        "category": "Antalgique / Antipyrétique",
+        "description": "Pour le traitement des douleurs et de la fièvre.",
+        "keywords": [
+            "doliprane",
+            "paracetamol",
+            "1000",
+            "mg",
+            "comprimes",
+            "tabs",
+            "sanofi"
+        ]
+    },
+    {
+        "name": "Doliprane 500mg Comprimés",
+        "brand": "Doliprane",
+        "active_ingredient": "Paracétamol",
+        "dosage": "500 mg",
+        "form": "Comprimés",
+        "category": "Antalgique / Antipyrétique",
+        "description": "Pour le traitement des douleurs légères à modérées et de la fièvre.",
+        "keywords": [
+            "doliprane",
+            "paracetamol",
+            "500",
+            "mg",
+            "comprimes"
+        ],
+        "detailed_info": {
+            "product": {
+                "name": "DOLIPRANE",
+                "strength": "500 mg",
+                "form": "tablet",
+                "active_ingredient": "Paracétamol"
+            },
+            "instructions": {
+                "dosage": "1 comprimé",
+                "frequency": "toutes les 6 heures",
+                "max_daily": "4 comprimés par jour",
+                "duration": "3 jours",
+                "administration": "Voie orale",
+                "special_instructions": [
+                    "Avaler avec un verre d'eau",
+                    "Espacer les prises de 6h minimum"
+                ]
+            },
+            "warnings": [
+                {
+                    "type": "contraindication",
+                    "text": "Allergie au paracétamol",
+                    "severity": "high"
+                },
+                {
+                    "type": "contraindication",
+                    "text": "Insuffisance hépatique sévère",
+                    "severity": "high"
+                },
+                {
+                    "type": "precaution",
+                    "text": "Ne pas dépasser 3 jours de traitement sans avis médical",
+                    "severity": "medium"
+                },
+                {
+                    "type": "overdose",
+                    "text": "Ne pas associer avec d'autres médicaments contenant du paracétamol (risque de surdosage)",
+                    "severity": "critical"
+                }
+            ],
+            "storage": {
+                "conditions": "Conserver à température ambiante (inférieure à 25°C)",
+                "expiration": "Voir sur la boîte"
+            }
+        }
+    },
+    {
+        "name": "Doliprane 1000mg Sachets",
+        "brand": "Doliprane",
+        "active_ingredient": "Paracétamol",
+        "dosage": "1000 mg",
+        "form": "Sachets",
+        "category": "Antalgique / Antipyrétique",
+        "description": "Poudre pour solution buvable.",
+        "keywords": [
+            "doliprane",
+            "paracetamol",
+            "1000",
+            "mg",
+            "sachets",
+            "poudre"
+        ]
+    },
+    {
+        "name": "Panadol Extra",
+        "brand": "Panadol",
+        "active_ingredient": "Paracétamol / Caféine",
+        "dosage": "500 mg / 65 mg",
+        "form": "Comprimés",
+        "category": "Antalgique",
+        "description": "Soulagement efficace des douleurs fortes.",
+        "keywords": [
+            "panadol",
+            "extra",
+            "paracetamol",
+            "cafeine",
+            "500",
+            "mg"
+        ]
+    },
+    {
+        "name": "Efferalgan 1000mg",
+        "brand": "Efferalgan",
+        "active_ingredient": "Paracétamol",
+        "dosage": "1000 mg",
+        "form": "Comprimés effervescents",
+        "category": "Antalgique",
+        "description": "Comprimés effervescents pour douleurs et fièvre.",
+        "keywords": [
+            "efferalgan",
+            "paracetamol",
+            "1000",
+            "mg",
+            "effervescent"
+        ]
+    },
+    {
+        "name": "Advil 400mg",
+        "brand": "Advil",
+        "active_ingredient": "Ibuprofène",
+        "dosage": "400 mg",
+        "form": "Comprimés enrobés",
+        "category": "Anti-inflammatoire",
+        "description": "Anti-inflammatoire non stéroïdien.",
+        "keywords": [
+            "advil",
+            "ibuprofene",
+            "400",
+            "mg"
+        ]
+    },
+    {
+        "name": "Spasfon",
+        "brand": "Spasfon",
+        "active_ingredient": "Phloroglucinol",
+        "dosage": "80 mg",
+        "form": "Comprimés enrobés",
+        "category": "Antispasmodique",
+        "description": "Traitement des douleurs spasmodiques.",
+        "keywords": [
+            "spasfon",
+            "phloroglucinol",
+            "80",
+            "mg"
+        ]
+    }
+]

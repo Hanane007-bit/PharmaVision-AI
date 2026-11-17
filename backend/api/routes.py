@@ -1,0 +1,568 @@
+"""
+API Routes for MedCover Assistant
+
+Endpoints:
+- POST /analyze - Analyze medical packaging text
+- POST /ocr - Extract text from image using OCR
+- GET /samples - Get sample texts for testing
+- GET /samples/{sample_id} - Get specific sample
+- GET /health - Health check
+"""
+
+import time
+import logging
+from typing import Optional
+from fastapi import APIRouter, HTTPException, UploadFile, File
+
+logger = logging.getLogger(__name__)
+
+from .models import (
+    AnalyzeRequest,
+    AnalyzeResponse,
+    SamplesResponse,
+    SampleTextResponse,
+    SampleInfo,
+    HealthResponse,
+    ProcessingMetadata,
+    ProductInfo,
+    PurposeInfo,
+    InstructionInfo,
+    WarningInfo,
+    StorageInfo,
+    EntitySummary,
+    SectionSummary,
+    NLPInsights,
+    MedicalMatch,
+)
+
+from nlp.preprocessing import preprocess_text
+from nlp.entity_extractor import extract_entities
+from nlp.section_classifier import classify_sections
+from nlp.dosage_parser import parse_dosage
+from nlp.warning_detector import detect_warnings
+from nlp.llm_analyzer import analyze_with_llm
+from nlp.output_formatter import format_output
+from nlp.medical_matcher import get_closest_match
+from data.samples import get_samples_list, get_sample, get_all_samples
+
+
+router = APIRouter()
+
+
+@router.post("/analyze", response_model=AnalyzeResponse)
+async def analyze_text(request: AnalyzeRequest):
+    """
+    Analyze medical packaging text through the NLP pipeline.
+    
+    Performs:
+    1. Text preprocessing and cleaning
+    2. Entity extraction (drug names, dosages, warnings, etc.)
+    3. Section classification
+    4. Dosage parsing
+    5. Warning detection
+    6. Medical Product Matching (Fuzzy Logic)
+    7. LLM semantic analysis (optional)
+    8. Structured output generation
+    """
+    try:
+        start_time = time.time()
+        
+        # Step 1: Preprocess text
+        preprocessed = preprocess_text(request.text)
+        cleaned_text = preprocessed['cleaned']
+        
+        # Step 2: Extract entities
+        entities = extract_entities(cleaned_text)
+        
+        # Step 2.5: Find closest medical match
+        closest_match = get_closest_match(cleaned_text)
+        
+        # Step 3: Classify sections
+        sections = classify_sections(cleaned_text)
+        
+        # Step 4: Parse dosage instructions
+        dosage = parse_dosage(cleaned_text)
+        
+        # Step 5: Detect warnings
+        warnings = detect_warnings(cleaned_text)
+        
+        # Step 6: LLM analysis (if requested)
+        llm_analysis = None
+        if request.use_llm:
+            try:
+                llm_analysis = analyze_with_llm(
+                    cleaned_text,
+                    entities,
+                    sections.get('sections'),
+                    dosage,
+                    warnings
+                )
+            except Exception as e:
+                # LLM is optional, continue without it
+                llm_analysis = {'error': str(e), 'source': 'none'}
+        
+        # Step 7: Format output
+        result = format_output(
+            request.text,
+            preprocessed,
+            entities,
+            sections,
+            dosage,
+            warnings,
+            llm_analysis,
+            closest_match  # Pass match to formatter
+        )
+        
+        # Add processing time
+        processing_time = int((time.time() - start_time) * 1000)
+        
+        # Convert to response model
+        response = AnalyzeResponse(
+            metadata=ProcessingMetadata(
+                processed_at=result['metadata']['processed_at'],
+                original_length=result['metadata']['original_length'],
+                cleaned_length=result['metadata']['cleaned_length'],
+                languages_detected=result['metadata'].get('languages_detected', ['fr']),
+                numbers_found=result['metadata'].get('numbers_found', 0),
+            ),
+            product=ProductInfo(**result['product']),
+            closest_medical_match=MedicalMatch(**result['closest_medical_match']) if result.get('closest_medical_match') else None,
+            purpose=PurposeInfo(**result['purpose']),
+            instructions=InstructionInfo(**result['instructions']),
+            warnings=[WarningInfo(**w) for w in result['warnings']],
+            storage=StorageInfo(**result['storage']),
+            entities=EntitySummary(**result['entities']),
+            sections=SectionSummary(**result['sections']),
+            nlp_insights=NLPInsights(**result['nlp_insights']),
+            safety_summary=result['safety_summary'],
+            overall_confidence=result['overall_confidence'],
+        )
+        
+        return response
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
+
+
+@router.post("/analyze/file")
+async def analyze_file(
+    file: UploadFile = File(...),
+    use_llm: bool = True
+):
+    """
+    Analyze text from an uploaded file.
+    
+    Accepts .txt files with medical packaging text.
+    """
+    # Validate file type
+    if not file.filename.endswith('.txt'):
+        raise HTTPException(status_code=400, detail="Only .txt files are supported")
+    
+    # Read file content
+    try:
+        content = await file.read()
+        text = content.decode('utf-8')
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to read file: {str(e)}")
+    
+    if len(text) < 10:
+        raise HTTPException(status_code=400, detail="File content too short")
+    
+    # Analyze using the main endpoint logic
+    request = AnalyzeRequest(text=text, use_llm=use_llm)
+    return await analyze_text(request)
+
+
+@router.post("/ocr")
+async def analyze_image_ocr(
+    image_data: dict,
+):
+    """
+    Extract text from an image using OCR and analyze it.
+    
+    Expects JSON body with:
+    - image: Base64 encoded image string
+    - use_llm: Whether to use LLM analysis (optional, default True)
+    
+    Returns extracted text and full NLP analysis.
+    """
+    try:
+        from nlp.ocr_processor import process_image_base64, is_ocr_available
+        
+        if not is_ocr_available():
+            raise HTTPException(
+                status_code=503,
+                detail="OCR not available. Please configure OCR_SPACE_API_KEY in your .env file."
+            )
+        
+        base64_image = image_data.get('image', '')
+        use_llm = image_data.get('use_llm', True)
+        
+        if not base64_image:
+            raise HTTPException(status_code=400, detail="No image provided")
+        
+        # Extract text using OCR
+        ocr_result = process_image_base64(base64_image)
+        
+        if not ocr_result['success']:
+            raise HTTPException(
+                status_code=400,
+                detail=f"OCR failed: {ocr_result.get('error', 'Unknown error')}"
+            )
+        
+        extracted_text = ocr_result['text']
+        
+        if len(extracted_text.strip()) < 10:
+            return {
+                'ocr_result': ocr_result,
+                'message': 'Not enough text detected. Try a clearer image.',
+                'analysis': None,
+            }
+        
+        # Run NLP analysis on extracted text
+        request = AnalyzeRequest(text=extracted_text, use_llm=use_llm)
+        analysis = await analyze_text(request)
+        
+        return {
+            'ocr_result': {
+                'text': extracted_text,
+                'confidence': ocr_result['confidence'],
+                'word_count': ocr_result['word_count'],
+            },
+            'analysis': analysis,
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"OCR analysis failed: {str(e)}")
+
+
+@router.post("/recognize")
+async def recognize_medical_product(
+    image_data: dict,
+):
+    """
+    Recognize medical product from image using OCR + NLP analysis.
+    
+    Uses OCR.space API to extract text from the image, then processes it through
+    the NLP pipeline to extract product information.
+    
+    Expects JSON body with:
+    - image: Base64 encoded image string
+    
+    Returns recognized product information.
+    """
+    base64_image = image_data.get('image', '')
+    
+    if not base64_image:
+        raise HTTPException(status_code=400, detail="No image provided")
+
+    # Primary path: cloud vision. This replaces the former local TensorFlow
+    # image-matching model and keeps package recognition off the user's PC.
+    from nlp.vision_analyzer import VisionAnalyzer
+    vision = VisionAnalyzer()
+    if vision.is_available():
+        vision_result = vision.analyze_image(base64_image)
+        if vision_result.get('success'):
+            product = vision_result.get('product', {})
+            match_text = ' '.join([
+                product.get('name', ''),
+                product.get('active_ingredient', ''),
+                product.get('dosage', ''),
+                vision_result.get('visible_text', ''),
+            ])
+            closest_match = get_closest_match(match_text) if match_text.strip() else None
+            response = {
+                'success': True,
+                'recognized': vision_result.get('recognized', False),
+                'source': vision_result.get('source', 'groq_vision'),
+                'product': product,
+                'closest_medical_match': closest_match,
+                'confidence': {'overall': vision_result.get('confidence', 0.0)},
+                'vision_text': vision_result.get('visible_text', ''),
+            }
+            if closest_match and closest_match.get('detailed_info'):
+                details = closest_match['detailed_info']
+                response['detailed_info'] = details
+                for key in ('instructions', 'warnings', 'storage'):
+                    if details.get(key):
+                        response[key] = details[key]
+            return response
+
+        # An invalid cloud response should not make the camera unusable; OCR is
+        # retained below as a cloud fallback.
+        logger.warning("Cloud vision unavailable, falling back to OCR: %s", vision_result.get('error'))
+    
+    # Use OCR + NLP analysis directly
+    try:
+        from nlp.ocr_processor import process_image_base64, is_ocr_available
+        
+        if not is_ocr_available():
+            raise HTTPException(
+                status_code=503,
+                detail="OCR is not available. Please configure OCR_SPACE_API_KEY in your .env file."
+            )
+        
+        # Extract text using OCR
+        ocr_result = process_image_base64(base64_image)
+        
+        if not ocr_result['success']:
+            raise HTTPException(
+                status_code=400,
+                detail=f"OCR failed: {ocr_result.get('error', 'Unknown error')}. Please check your OCR.space API key and try with a clearer image."
+            )
+        
+        extracted_text = ocr_result['text']
+        
+        if len(extracted_text.strip()) < 10:
+            return {
+                'success': False,
+                'recognized': False,
+                'error': 'Not enough text detected from image. Please try with a clearer image.',
+                'source': 'ocr_fallback',
+                'ocr_result': {
+                    'text': extracted_text,
+                    'confidence': ocr_result.get('confidence', 0),
+                }
+            }
+        
+        # Run NLP analysis on extracted text
+        request = AnalyzeRequest(text=extracted_text, use_llm=False)  # Disable LLM to avoid additional API costs
+        analysis_response = await analyze_text(request)
+        
+        # Convert Pydantic model to dict
+        if hasattr(analysis_response, 'dict'):
+            analysis = analysis_response.dict()
+        elif hasattr(analysis_response, 'model_dump'):
+            analysis = analysis_response.model_dump()
+        else:
+            # Fallback: convert to dict manually
+            analysis = {
+                'recognized': getattr(analysis_response, 'recognized', False),
+                'product': getattr(analysis_response, 'product', {}),
+                'closest_medical_match': getattr(analysis_response, 'closest_medical_match', {}),
+            }
+        
+        # Format OCR result response
+        product_info = analysis.get('product', {}) if isinstance(analysis.get('product'), dict) else {}
+        closest_match = analysis.get('closest_medical_match', {}) if isinstance(analysis.get('closest_medical_match'), dict) else {}
+        
+        # Determine if product was recognized (has name and closest match)
+        is_recognized = bool(
+            (product_info.get('name') or closest_match.get('name')) and
+            (closest_match.get('name') or product_info.get('name'))
+        )
+        
+        # Get dosage from strength if dosage not available
+        dosage_value = product_info.get('dosage') or product_info.get('strength', '')
+        
+        # Build comprehensive response with all medical information
+        response = {
+            'success': True,
+            'recognized': is_recognized,
+            'source': 'ocr_nlp',
+            'product': {
+                'name': product_info.get('name', '') or closest_match.get('name', ''),
+                'dosage': dosage_value or closest_match.get('dosage', ''),
+                'form': product_info.get('form', '') or closest_match.get('form', ''),
+                'active_ingredient': product_info.get('active_ingredient', '') or closest_match.get('active_ingredient', ''),
+                'brand': closest_match.get('brand', ''),
+            },
+            'closest_medical_match': closest_match,
+            'ocr_result': {
+                'text': extracted_text,
+                'confidence': ocr_result.get('confidence', 0),
+                'word_count': ocr_result.get('word_count', 0),
+            },
+            'confidence': {
+                'overall': ocr_result.get('confidence', 0) / 100.0 if ocr_result.get('confidence') else 0.7
+            }
+        }
+        
+        # Include all detailed information if available
+        if closest_match.get('detailed_info'):
+            detailed_info = closest_match['detailed_info']
+            response['detailed_info'] = detailed_info
+            
+            # Add comprehensive product information
+            if detailed_info.get('product'):
+                response['product'].update({
+                    'name': detailed_info['product'].get('name', response['product'].get('name', '')),
+                    'strength': detailed_info['product'].get('strength', ''),
+                    'form': detailed_info['product'].get('form', response['product'].get('form', '')),
+                    'active_ingredient': detailed_info['product'].get('active_ingredient', response['product'].get('active_ingredient', '')),
+                })
+            
+            # Add instructions
+            if detailed_info.get('instructions'):
+                response['instructions'] = detailed_info['instructions']
+            
+            # Add warnings
+            if detailed_info.get('warnings'):
+                response['warnings'] = detailed_info['warnings']
+            
+            # Add storage information
+            if detailed_info.get('storage'):
+                response['storage'] = detailed_info['storage']
+        
+        # Also include full analysis for reference
+        response['analysis'] = analysis
+        
+        return response
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, 
+            detail=f"OCR analysis failed: {str(e)}. Please check your OCR.space API key and try with a clearer image."
+        )
+
+
+@router.post("/match-image")
+async def match_medical_image(
+    image_data: dict,
+):
+    """Compatibility alias for cloud package recognition."""
+    return await recognize_medical_product(image_data)
+
+
+@router.get("/samples", response_model=SamplesResponse)
+async def list_samples():
+    """
+    Get list of available sample medical texts for testing.
+    
+    Returns sample names, descriptions, and text previews.
+    """
+    samples = get_samples_list()
+    return SamplesResponse(
+        samples=[SampleInfo(**s) for s in samples],
+        count=len(samples)
+    )
+
+
+@router.get("/samples/{sample_id}", response_model=SampleTextResponse)
+async def get_sample_text(sample_id: str):
+    """
+    Get a specific sample text by ID.
+    
+    Use the sample text to test the /analyze endpoint.
+    """
+    sample = get_sample(sample_id)
+    
+    if not sample:
+        available = list(get_all_samples().keys())
+        raise HTTPException(
+            status_code=404,
+            detail=f"Sample '{sample_id}' not found. Available samples: {available}"
+        )
+    
+    return SampleTextResponse(
+        id=sample_id,
+        name=sample['name'],
+        description=sample['description'],
+        text=sample['text']
+    )
+
+
+@router.get("/health", response_model=HealthResponse)
+async def health_check():
+    """
+    Health check endpoint.
+    
+    Returns status of NLP components and LLM availability.
+    """
+    import os
+    
+    # Check if LLM is configured
+    llm_available = bool(os.environ.get('GROQ_API_KEY'))
+    
+    # Check NLP readiness (basic check)
+    nlp_ready = True
+    try:
+        # Quick test of preprocessing
+        preprocess_text("Test text")
+    except Exception:
+        nlp_ready = False
+    
+    return HealthResponse(
+        status="healthy",
+        version="1.0.0",
+        nlp_ready=nlp_ready,
+        llm_available=llm_available
+    )
+
+
+@router.get("/entities/types")
+async def list_entity_types():
+    """
+    List all entity types that can be extracted.
+    """
+    from nlp.entity_extractor import EntityType
+    
+    return {
+        "entity_types": [e.value for e in EntityType],
+        "categories": {
+            "medical": ["drug_name", "active_ingredient", "dosage_strength", "form"],
+            "instructions": ["frequency", "quantity", "duration", "administration_route"],
+            "warnings": ["contraindication", "side_effect", "interaction", "overdose_warning"],
+            "metadata": ["manufacturer", "expiration_date", "lot_number", "barcode"],
+            "demographics": ["age_group", "age_limit"],
+        }
+    }
+
+
+@router.get("/sections/types")
+async def list_section_types():
+    """
+    List all section types that can be classified.
+    """
+    from nlp.section_classifier import SectionType
+    
+    return {
+        "section_types": [s.value for s in SectionType],
+        "descriptions": {
+            "product_identification": "Product name, strength, form",
+            "composition": "Active ingredients and excipients",
+            "indications": "What the medication treats",
+            "posologie": "Dosage instructions",
+            "mode_emploi": "How to use/administer",
+            "contre_indications": "When NOT to use",
+            "effets_indesirables": "Side effects",
+            "precautions": "Warnings and precautions",
+            "conservation": "Storage conditions",
+            "manufacturer": "Manufacturer information",
+        }
+    }
+
+
+@router.get("/warnings/severities")
+async def list_warning_severities():
+    """
+    List warning severity levels and their meanings.
+    """
+    return {
+        "severities": {
+            "critical": {
+                "level": 0,
+                "description": "Life-threatening or must-follow warnings",
+                "examples": ["Ne jamais", "Danger", "Mortel", "Fatal"]
+            },
+            "high": {
+                "level": 1,
+                "description": "Strong recommendations, contraindications",
+                "examples": ["Contre-indiqué", "Ne pas utiliser", "Surdosage"]
+            },
+            "medium": {
+                "level": 2,
+                "description": "Precautions and general warnings",
+                "examples": ["Attention", "Précaution", "Consulter"]
+            },
+            "low": {
+                "level": 3,
+                "description": "Informational, recommendations",
+                "examples": ["Recommandé", "Conseillé", "Préférable"]
+            }
+        }
+    }
