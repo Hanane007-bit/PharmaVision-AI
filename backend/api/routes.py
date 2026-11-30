@@ -1,5 +1,5 @@
 """
-API Routes for MedCover Assistant
+API Routes for PharmaVision-AI
 
 Endpoints:
 - POST /analyze - Analyze medical packaging text
@@ -11,8 +11,12 @@ Endpoints:
 
 import time
 import logging
+import os
 from typing import Optional
-from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File, Query, status
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +37,11 @@ from .models import (
     SectionSummary,
     NLPInsights,
     MedicalMatch,
+    MedicationCreate,
+    MedicationResponse,
+    MedicationUpdate,
 )
+from database import Medication, get_db
 
 from nlp.preprocessing import preprocess_text
 from nlp.entity_extractor import extract_entities
@@ -47,6 +55,115 @@ from data.samples import get_samples_list, get_sample, get_all_samples
 
 
 router = APIRouter()
+
+
+def require_catalogue_admin(x_admin_key: Optional[str] = Header(default=None)):
+    """Protect catalogue writes; never expose an unauthenticated delete endpoint."""
+    configured_key = os.getenv("ADMIN_API_KEY")
+    if not configured_key:
+        raise HTTPException(status_code=503, detail="Catalogue write access is not configured")
+    if x_admin_key != configured_key:
+        raise HTTPException(status_code=401, detail="Invalid administrator key")
+
+
+@router.get("/medications", response_model=list[MedicationResponse])
+def list_medications(
+    search: Optional[str] = Query(default=None, min_length=1),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """List catalogue entries, optionally filtered by name, brand or active ingredient."""
+    query = select(Medication).order_by(Medication.name).limit(limit).offset(offset)
+    if search:
+        pattern = f"%{search.strip()}%"
+        query = query.where(or_(
+            Medication.name.ilike(pattern),
+            Medication.brand.ilike(pattern),
+            Medication.active_ingredient.ilike(pattern),
+        ))
+    return [medication.as_dict(include_id=True) for medication in db.scalars(query).all()]
+
+
+@router.get("/medications/{medication_id}", response_model=MedicationResponse)
+def get_medication(medication_id: int, db: Session = Depends(get_db)):
+    medication = db.get(Medication, medication_id)
+    if not medication:
+        raise HTTPException(status_code=404, detail="Medication not found")
+    return medication.as_dict(include_id=True)
+
+
+@router.post("/medications", response_model=MedicationResponse, status_code=status.HTTP_201_CREATED)
+def create_medication(
+    payload: MedicationCreate,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_catalogue_admin),
+):
+    medication = Medication(**payload.model_dump())
+    db.add(medication)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A medication with this name already exists")
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Unable to write medication catalogue")
+        raise HTTPException(
+            status_code=503,
+            detail="La base de données est indisponible ou en lecture seule. Redémarrez Docker Desktop puis réessayez.",
+        )
+    db.refresh(medication)
+    return medication.as_dict(include_id=True)
+
+
+@router.put("/medications/{medication_id}", response_model=MedicationResponse)
+def update_medication(
+    medication_id: int,
+    payload: MedicationUpdate,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_catalogue_admin),
+):
+    medication = db.get(Medication, medication_id)
+    if not medication:
+        raise HTTPException(status_code=404, detail="Medication not found")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(medication, field, value)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A medication with this name already exists")
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Unable to update medication catalogue")
+        raise HTTPException(
+            status_code=503,
+            detail="La base de données est indisponible ou en lecture seule. Redémarrez Docker Desktop puis réessayez.",
+        )
+    db.refresh(medication)
+    return medication.as_dict(include_id=True)
+
+
+@router.delete("/medications/{medication_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_medication(
+    medication_id: int,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_catalogue_admin),
+):
+    medication = db.get(Medication, medication_id)
+    if not medication:
+        raise HTTPException(status_code=404, detail="Medication not found")
+    db.delete(medication)
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Unable to delete medication catalogue entry")
+        raise HTTPException(
+            status_code=503,
+            detail="La base de données est indisponible ou en lecture seule. Redémarrez Docker Desktop puis réessayez.",
+        )
 
 
 @router.post("/analyze", response_model=AnalyzeResponse)

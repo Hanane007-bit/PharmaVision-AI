@@ -1,22 +1,17 @@
-import json
-import os
 import re
 from typing import Dict, List, Optional
 from difflib import SequenceMatcher
+from sqlalchemy import select
+
+from database import Medication, SessionLocal
 
 class MedicalMatcher:
     """Matches raw text to known medical products using fuzzy logic."""
     
-    def __init__(self, data_path: str = None):
-        if data_path is None:
-            data_path = os.path.join(os.path.dirname(__file__), '..', 'data', 'medications.json')
-        
-        self.medications = []
-        try:
-            with open(data_path, 'r', encoding='utf-8') as f:
-                self.medications = json.load(f)
-        except Exception as e:
-            print(f"Error loading medications: {e}")
+    def _load_medications(self) -> List[Dict]:
+        """Always read from PostgreSQL so changes are visible without a restart."""
+        with SessionLocal() as db:
+            return [medication.as_dict() for medication in db.scalars(select(Medication)).all()]
     
     def find_closest_match(self, text: str) -> Optional[Dict]:
         """
@@ -28,7 +23,8 @@ class MedicalMatcher:
         Returns:
             Dictionary with matched product info or None
         """
-        if not text or not self.medications:
+        medications = self._load_medications()
+        if not text or not medications:
             return None
             
         # Normalize text - first clean up common OCR artifacts
@@ -40,7 +36,7 @@ class MedicalMatcher:
         best_match = None
         highest_score = 0.0
         
-        for med in self.medications:
+        for med in medications:
             score = 0.0
             
             # 1. Check for brand name match (weighted heavily)
@@ -208,12 +204,6 @@ class MedicalMatcher:
         
         return best_ratio
 
-# Singleton instance
-_matcher = None
-
 def get_closest_match(text: str) -> Optional[Dict]:
     """Convenience function to get closest match."""
-    global _matcher
-    if _matcher is None:
-        _matcher = MedicalMatcher()
-    return _matcher.find_closest_match(text)
+    return MedicalMatcher().find_closest_match(text)

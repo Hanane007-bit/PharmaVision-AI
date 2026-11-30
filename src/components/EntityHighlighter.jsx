@@ -1,12 +1,12 @@
 function EntityHighlighter({ text, entities }) {
     // Group entities by type for the legend
     const entityTypes = {
-        drug_name: { label: 'Drug Name', class: 'legend-drug' },
-        active_ingredient: { label: 'Active Ingredient', class: 'legend-drug' },
+        drug_name: { label: 'Médicament', class: 'legend-drug' },
+        active_ingredient: { label: 'Principe actif', class: 'legend-drug' },
         dosage_strength: { label: 'Dosage', class: 'legend-dosage' },
-        form: { label: 'Form', class: 'legend-dosage' },
-        contraindication: { label: 'Warning', class: 'legend-warning' },
-        overdose_warning: { label: 'Warning', class: 'legend-warning' },
+        form: { label: 'Forme', class: 'legend-dosage' },
+        contraindication: { label: 'Avertissement', class: 'legend-warning' },
+        overdose_warning: { label: 'Avertissement', class: 'legend-warning' },
         frequency: { label: 'Instruction', class: 'legend-instruction' },
         quantity: { label: 'Instruction', class: 'legend-instruction' },
     }
@@ -111,7 +111,7 @@ function EntityHighlighter({ text, entities }) {
     return (
         <section className="entity-highlighter">
             <div className="highlighter-header">
-                <h3 className="highlighter-title">📝 Original Text with Entities</h3>
+                <h3 className="highlighter-title">📝 Texte analysé et entités détectées</h3>
 
                 <div className="entity-legend">
                     {getLegendItems().map((item, index) => (

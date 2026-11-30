@@ -17,48 +17,48 @@ function InsightsPanel({ insights }) {
         <section className="insights-panel">
             <div className="insights-header">
                 <span>📊</span>
-                <h3 className="insights-title">NLP Insights</h3>
+                <h3 className="insights-title">Indicateurs NLP</h3>
             </div>
 
             <div className="insights-grid">
                 <div className="insight-item">
                     <div className="insight-value">{entity_count}</div>
-                    <div className="insight-label">Entities Found</div>
+                    <div className="insight-label">Entités détectées</div>
                 </div>
 
                 <div className="insight-item">
                     <div className="insight-value">{section_count}</div>
-                    <div className="insight-label">Sections Identified</div>
+                    <div className="insight-label">Sections identifiées</div>
                 </div>
 
                 <div className="insight-item">
                     <div className="insight-value">{warning_count}</div>
-                    <div className="insight-label">Warnings Detected</div>
+                    <div className="insight-label">Avertissements détectés</div>
                 </div>
 
                 <div className="insight-item">
                     <div className="insight-value">
                         {critical_warning_count + high_warning_count}
                     </div>
-                    <div className="insight-label">Critical/High Alerts</div>
+                    <div className="insight-label">Alertes élevées/critiques</div>
                 </div>
 
                 <div className="insight-item">
                     <div className="insight-value">{dosage_instruction_count}</div>
-                    <div className="insight-label">Dosage Instructions</div>
+                    <div className="insight-label">Instructions de dosage</div>
                 </div>
 
                 <div className="insight-item">
                     <div className="insight-value">
                         {has_pediatric_dosing ? '✓' : '—'}
                     </div>
-                    <div className="insight-label">Pediatric Dosing</div>
+                    <div className="insight-label">Dosage pédiatrique</div>
                 </div>
             </div>
 
             <div className="confidence-bar">
                 <div className="confidence-label">
-                    <span>Overall Confidence</span>
+                    <span>Confiance globale</span>
                     <span>{confidencePercent}%</span>
                 </div>
                 <div className="confidence-track">
@@ -78,7 +78,7 @@ function InsightsPanel({ insights }) {
                     fontSize: '0.85rem',
                     color: '#f59e0b'
                 }}>
-                    ⚠️ Maximum dosage limit detected
+                    ⚠️ Limite de dosage maximale détectée
                 </div>
             )}
         </section>

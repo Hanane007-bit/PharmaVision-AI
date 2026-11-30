@@ -19,6 +19,38 @@ class AnalyzeFileRequest(BaseModel):
     use_llm: bool = Field(default=True)
 
 
+class MedicationBase(BaseModel):
+    name: str = Field(..., min_length=2, max_length=255)
+    brand: Optional[str] = Field(default=None, max_length=120)
+    active_ingredient: Optional[str] = Field(default=None, max_length=255)
+    dosage: Optional[str] = Field(default=None, max_length=100)
+    form: Optional[str] = Field(default=None, max_length=120)
+    category: Optional[str] = Field(default=None, max_length=160)
+    description: Optional[str] = None
+    keywords: List[str] = Field(default_factory=list)
+    detailed_info: Optional[Dict[str, Any]] = None
+
+
+class MedicationCreate(MedicationBase):
+    pass
+
+
+class MedicationUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    brand: Optional[str] = Field(default=None, max_length=120)
+    active_ingredient: Optional[str] = Field(default=None, max_length=255)
+    dosage: Optional[str] = Field(default=None, max_length=100)
+    form: Optional[str] = Field(default=None, max_length=120)
+    category: Optional[str] = Field(default=None, max_length=160)
+    description: Optional[str] = None
+    keywords: Optional[List[str]] = None
+    detailed_info: Optional[Dict[str, Any]] = None
+
+
+class MedicationResponse(MedicationBase):
+    id: int
+
+
 # Response Models - Nested structures
 class ProductInfo(BaseModel):
     """Product information."""

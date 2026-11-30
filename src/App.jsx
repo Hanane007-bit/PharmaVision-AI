@@ -5,9 +5,10 @@ import ProcessingDashboard from './components/ProcessingDashboard'
 import ResultCards from './components/ResultCards'
 import EntityHighlighter from './components/EntityHighlighter'
 import InsightsPanel from './components/InsightsPanel'
+import MedicationCatalog from './components/MedicationCatalog'
 import './App.css'
 
-const API_BASE = 'http://localhost:8000/api'
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 
 function App() {
   const [inputText, setInputText] = useState('')
@@ -18,6 +19,7 @@ function App() {
   const [error, setError] = useState(null)
   const [processingSteps, setProcessingSteps] = useState([])
   const [ocrResult, setOcrResult] = useState(null)
+  const [activePage, setActivePage] = useState('analyze')
 
   const handleAnalyze = async (text) => {
     setInputText(text)
@@ -28,13 +30,13 @@ function App() {
 
     // Initialize processing steps
     const steps = [
-      { name: 'Text Preprocessing', status: 'pending' },
-      { name: 'Entity Extraction', status: 'pending' },
-      { name: 'Section Classification', status: 'pending' },
-      { name: 'Dosage Parsing', status: 'pending' },
-      { name: 'Warning Detection', status: 'pending' },
-      { name: 'LLM Analysis', status: 'pending' },
-      { name: 'Output Generation', status: 'pending' },
+      { name: 'Prétraitement du texte', status: 'pending' },
+      { name: 'Extraction des entités', status: 'pending' },
+      { name: 'Classification des sections', status: 'pending' },
+      { name: 'Analyse du dosage', status: 'pending' },
+      { name: 'Détection des avertissements', status: 'pending' },
+      { name: 'Analyse IA', status: 'pending' },
+      { name: 'Génération du résultat', status: 'pending' },
     ]
     setProcessingSteps(steps)
 
@@ -58,7 +60,7 @@ function App() {
         body: JSON.stringify({ text, use_llm: true }),
       })
 
-      if (!response.ok) throw new Error(`Analysis failed: ${response.statusText}`)
+      if (!response.ok) throw new Error(`Échec de l’analyse : ${response.statusText}`)
 
       const data = await response.json()
       setResults(data)
@@ -84,14 +86,14 @@ function App() {
 
     // Initialize OCR processing steps
     const steps = [
-      { name: 'Image Processing', status: 'running' },
-      { name: 'OCR Text Extraction', status: 'pending' },
-      { name: 'Text Preprocessing', status: 'pending' },
-      { name: 'Entity Extraction', status: 'pending' },
-      { name: 'Section Classification', status: 'pending' },
-      { name: 'Dosage Parsing', status: 'pending' },
-      { name: 'Warning Detection', status: 'pending' },
-      { name: 'Output Generation', status: 'pending' },
+      { name: 'Traitement de l’image', status: 'running' },
+      { name: 'Extraction OCR', status: 'pending' },
+      { name: 'Prétraitement du texte', status: 'pending' },
+      { name: 'Extraction des entités', status: 'pending' },
+      { name: 'Classification des sections', status: 'pending' },
+      { name: 'Analyse du dosage', status: 'pending' },
+      { name: 'Détection des avertissements', status: 'pending' },
+      { name: 'Génération du résultat', status: 'pending' },
     ]
     setProcessingSteps(steps)
 
@@ -109,7 +111,7 @@ function App() {
 
       if (!response.ok) {
         const errData = await response.json()
-        throw new Error(errData.detail || 'OCR analysis failed')
+        throw new Error(errData.detail || 'Échec de l’analyse OCR')
       }
 
       const data = await response.json()
@@ -123,7 +125,7 @@ function App() {
         setResults(data.analysis)
         setProcessingSteps(prev => prev.map(s => ({ ...s, status: 'completed' })))
       } else {
-        setError(data.message || 'No text could be extracted from the image')
+        setError(data.message || 'Aucun texte n’a pu être extrait de l’image')
         setProcessingSteps(prev => prev.map((s, i) =>
           i < 2 ? s : { ...s, status: 'error' }
         ))
@@ -148,10 +150,10 @@ function App() {
 
     // Initialize Vision processing steps
     const steps = [
-      { name: 'Image Processing', status: 'running' },
-      { name: 'Vision AI Analysis', status: 'pending' },
-      { name: 'Product Recognition', status: 'pending' },
-      { name: 'Information Extraction', status: 'pending' },
+      { name: 'Traitement de l’image', status: 'running' },
+      { name: 'Analyse Vision IA', status: 'pending' },
+      { name: 'Reconnaissance du produit', status: 'pending' },
+      { name: 'Extraction des informations', status: 'pending' },
     ]
     setProcessingSteps(steps)
 
@@ -173,15 +175,10 @@ function App() {
 
       if (!response.ok) {
         const errData = await response.json()
-        throw new Error(errData.detail || 'Vision recognition failed')
+        throw new Error(errData.detail || 'Échec de la reconnaissance visuelle')
       }
 
       const data = await response.json()
-      console.log('Vision Results Data:', data) // Debug log
-      console.log('Has instructions:', !!data.instructions)
-      console.log('Has warnings:', !!data.warnings)
-      console.log('Has storage:', !!data.storage)
-      console.log('Has detailed_info:', !!data.detailed_info)
       setVisionResults(data)
       setProcessingSteps(prev => prev.map(s => ({ ...s, status: 'completed' })))
     } catch (err) {
@@ -209,15 +206,20 @@ function App() {
       <header className="header">
         <div className="header-content">
           <div className="logo">
-            <span className="logo-icon">💊</span>
-            <h1>Smart MedCover Assistant</h1>
+            <img className="logo-icon" src="/pharmavision-logo.svg" alt="Logo PharmaVision-AI" />
+            <h1>PharmaVision-AI</h1>
           </div>
-          <p className="subtitle">NLP-powered medical packaging analyzer</p>
+          <p className="subtitle">Analyse intelligente des emballages de médicaments</p>
+          <nav className="app-nav" aria-label="Navigation principale">
+            <button className={activePage === 'analyze' ? 'active' : ''} onClick={() => setActivePage('analyze')}>Analyse</button>
+            <button className={activePage === 'catalogue' ? 'active' : ''} onClick={() => setActivePage('catalogue')}>Catalogue</button>
+          </nav>
         </div>
       </header>
 
       <main className="main">
         <div className="container">
+          {activePage === 'catalogue' ? <MedicationCatalog apiBase={API_BASE} /> : <>
           {!results && !visionResults ? (
             <>
               {/* Input Mode Tabs */}
@@ -226,13 +228,13 @@ function App() {
                   className={`tab-btn ${inputMode === 'text' ? 'active' : ''}`}
                   onClick={() => setInputMode('text')}
                 >
-                  📝 Paste Text
+                  📝 Saisir un texte
                 </button>
                 <button
                   className={`tab-btn ${inputMode === 'camera' ? 'active' : ''}`}
                   onClick={() => setInputMode('camera')}
                 >
-                  📷 Use Camera
+                  📷 Utiliser la caméra
                 </button>
               </div>
 
@@ -265,7 +267,7 @@ function App() {
                   <p className="error-hint">
                     {inputMode === 'camera'
                       ? 'Vérifiez les clés API cloud et essayez une image plus nette.'
-                      : 'Make sure the backend server is running on port 8000'}
+                      : 'Vérifiez que le serveur backend est démarré.'}
                   </p>
                 </div>
               )}
@@ -273,7 +275,7 @@ function App() {
           ) : visionResults ? (
             <div className="results-container">
               <button className="btn-reset" onClick={handleReset}>
-                ← Analyze Another
+                ← Nouvelle analyse
               </button>
 
               <div className="vision-result-banner">
@@ -289,16 +291,6 @@ function App() {
                     {visionResults.source && ` • Source: ${visionResults.source}`}
                   </p>
                 </div>
-              </div>
-
-              {/* Debug Info */}
-              <div style={{padding: '10px', background: '#1a1f35', margin: '10px 0', borderRadius: '8px', fontSize: '12px', color: '#94a3b8'}}>
-                <strong>Debug Info:</strong> 
-                Instructions: {visionResults.instructions ? '✓' : '✗'} | 
-                detailed_info: {visionResults.detailed_info ? '✓' : '✗'} | 
-                Warnings: {visionResults.warnings?.length || 0} | 
-                Storage: {visionResults.storage ? '✓' : '✗'} |
-                Analysis: {visionResults.analysis ? '✓' : '✗'}
               </div>
 
               <div className="vision-results-grid">
@@ -524,15 +516,15 @@ function App() {
           ) : (
             <div className="results-container">
               <button className="btn-reset" onClick={handleReset}>
-                ← Analyze Another
+                ← Nouvelle analyse
               </button>
 
               {ocrResult && (
                 <div className="ocr-result-banner">
                   <span>📷</span>
                   <div>
-                    <strong>OCR Extraction</strong>
-                    <p>Extracted {ocrResult.word_count || 0} words with {Math.round((ocrResult.confidence || 0) * 100)}% confidence</p>
+                    <strong>Extraction OCR</strong>
+                    <p>{ocrResult.word_count || 0} mots extraits · confiance {Math.round((ocrResult.confidence || 0) * 100)} %</p>
                   </div>
                 </div>
               )}
@@ -561,13 +553,14 @@ function App() {
               )}
             </div>
           )}
+          </>}
         </div>
       </main>
 
       <footer className="footer">
         <p>
-          <strong>Disclaimer:</strong> This tool provides extracted information only.
-          Always consult a healthcare professional for medical advice.
+          <strong>Avertissement :</strong> cet outil extrait des informations à titre indicatif.
+          Consultez toujours un professionnel de santé pour un avis médical.
         </p>
       </footer>
     </div>

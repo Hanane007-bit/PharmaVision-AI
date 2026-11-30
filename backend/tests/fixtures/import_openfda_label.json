@@ -1,0 +1,28 @@
+{
+  "results": [
+    {
+      "spl_product_data_elements": ["Petroleum Jelly Petrolatum PETROLATUM PETROLATUM"],
+      "active_ingredient": ["Active Ingredient White Petrolatum USP (100%)"],
+      "purpose": ["Purpose Skin Protectant"],
+      "indications_and_usage": ["Uses helps protect chapped skin"],
+      "openfda": {}
+    },
+    {
+      "active_ingredient": ["Piperacillin and Tazobactam"],
+      "openfda": {
+        "brand_name": ["Piperacillin and Tazobactam"],
+        "generic_name": ["PIPERACILLIN AND TAZOBACTAM"],
+        "manufacturer_name": ["Fresenius Kabi USA, LLC"],
+        "substance_name": ["PIPERACILLIN SODIUM", "TAZOBACTAM SODIUM"],
+        "product_type": ["HUMAN PRESCRIPTION DRUG"]
+      }
+    },
+    {
+      "active_ingredient": ["Piperacillin and Tazobactam"],
+      "openfda": {
+        "brand_name": ["Piperacillin and Tazobactam"],
+        "generic_name": ["PIPERACILLIN AND TAZOBACTAM"]
+      }
+    }
+  ]
+}

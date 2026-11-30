@@ -1,0 +1,12 @@
+{
+  "medications": [
+    {
+      "product_name": "Test JSON 500 mg",
+      "brand": "PharmaVision",
+      "active_ingredients": ["Paracétamol"],
+      "strength": "500 mg",
+      "form": "Comprimé",
+      "category": "Antalgique"
+    }
+  ]
+}

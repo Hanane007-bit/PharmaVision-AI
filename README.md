@@ -1,4 +1,4 @@
-# Smart MedCover Assistant
+# PharmaVision-AI
 
 An intelligent medical package recognition system that uses computer vision, OCR, and NLP to identify medications, extract information, and provide detailed medical guidance. The system can recognize medical packages through camera capture or text input, matching them against a database of known medications with fuzzy matching capabilities.
 
@@ -34,6 +34,7 @@ An intelligent medical package recognition system that uses computer vision, OCR
 
 - Python 3.10 or higher
 - Node.js 18+ and npm
+- Docker Desktop (for PostgreSQL)
 - OCR.space API key (free tier available)
 
 ### Installation
@@ -61,10 +62,25 @@ An intelligent medical package recognition system that uses computer vision, OCR
    python -m spacy download fr_core_news_md
    ```
 
-3. **Environment Configuration**
+3. **Start PostgreSQL**
+
+   From the project root:
+   ```bash
+   docker compose up -d db
+   ```
+
+   This creates a persistent PostgreSQL database named `medcover` on port `5432`.
+
+4. **Environment Configuration**
 
    Create a `.env` file in the `backend/` directory:
    ```env
+   # PostgreSQL is required for the medication catalogue
+   DATABASE_URL=postgresql+psycopg://medcover:medcover@localhost:5432/medcover
+
+   # Required for catalogue administration (POST, PUT, DELETE)
+   ADMIN_API_KEY=choose-a-long-random-secret
+
    # Required for cloud image recognition and semantic text analysis
    GROQ_API_KEY=your_groq_api_key_here
 
@@ -74,7 +90,7 @@ An intelligent medical package recognition system that uses computer vision, OCR
 
    Get your free API key from [OCR.space](https://ocr.space/ocrapi)
 
-4. **Frontend Setup**
+5. **Frontend Setup**
 
    ```bash
    # From project root
@@ -140,7 +156,7 @@ The system recognizes various medications including:
 - **Doliprane** (Paracetamol) - Various dosages (500mg, 1000mg)
 - **Efferalgan** (Paracetamol)
 - **Panadol** (Paracetamol)
-- And more (see `backend/data/medications.json`)
+- And more (managed through the `/api/medications` API)
 
 ### Fuzzy Matching Examples
 
@@ -158,6 +174,7 @@ mini-project-NLP/
 │   ├── main.py                 # FastAPI application entry point
 │   ├── requirements.txt        # Python dependencies
 │   ├── .env                    # Environment variables (create this)
+│   ├── database.py             # PostgreSQL models and one-time seed import
 │   ├── api/
 │   │   ├── routes.py           # API endpoints
 │   │   └── models.py           # Pydantic models for API
@@ -173,7 +190,7 @@ mini-project-NLP/
 │   │   ├── output_formatter.py # Structured output generation
 │   │   └── llm_analyzer.py     # Optional LLM analysis
 │   ├── data/
-│   │   ├── medications.json    # Medical product database
+│   │   ├── medications.json    # Initial catalogue imported once into PostgreSQL
 │   │   └── samples.py          # Test samples
 │   └── tests/                  # Test scripts
 ├── src/
@@ -191,6 +208,7 @@ mini-project-NLP/
 ├── package.json               # Frontend dependencies
 ├── vite.config.js             # Vite configuration
 ├── start.sh                   # Startup script
+├── docker-compose.yml          # PostgreSQL development service
 └── README.md                  # This file
 ```
 
@@ -233,6 +251,57 @@ mini-project-NLP/
 **GET** `/api/health`
 - Health check endpoint
 
+### Medication catalogue (PostgreSQL)
+
+The legacy JSON catalogue is imported automatically only when the `medications`
+table is empty. After that, all reads and updates use PostgreSQL dynamically.
+
+- **GET** `/api/medications?search=doliprane` — list/search medications
+- **GET** `/api/medications/{id}` — get one medication
+- **POST** `/api/medications` — add a medication
+- **PUT** `/api/medications/{id}` — update a medication
+- **DELETE** `/api/medications/{id}` — delete a medication
+
+Catalogue writes require the header `X-Admin-Key` with the value of
+`ADMIN_API_KEY`; read endpoints remain public for the application.
+
+### Importer un dataset JSON/CSV/XLSX
+
+Téléchargez d’abord un référentiel autorisé, par exemple celui de la CNOPS ou
+de l’AMMPS. Vérifiez sa licence et ses colonnes avant import. L’importeur ajoute
+les médicaments sans supprimer les enregistrements existants.
+
+```bash
+cd backend
+source venv/bin/activate
+
+# Aperçu : aucune écriture dans PostgreSQL
+python scripts/import_medications.py /chemin/referentiel.json --dry-run
+
+# Import effectif
+python scripts/import_medications.py /chemin/referentiel.json
+```
+
+Pour mettre à jour les médicaments ayant exactement le même nom, ajoutez
+`--update-existing`. Les champs sensibles (posologie, avertissements et notices)
+ne sont pas devinés par l’importeur : complétez-les et validez-les depuis une
+source officielle.
+
+Example creation request:
+
+```json
+{
+  "name": "Example 500 mg",
+  "brand": "Example",
+  "active_ingredient": "Paracétamol",
+  "dosage": "500 mg",
+  "form": "Comprimés",
+  "category": "Antalgique",
+  "description": "Description du médicament.",
+  "keywords": ["example", "paracetamol", "500"]
+}
+```
+
 ## 🧪 Testing
 
 ### Backend Tests
@@ -269,6 +338,7 @@ npm run lint     # Run linter
 - **OCR.space API**: OCR service
 - **Pydantic**: Data validation
 - **Uvicorn**: ASGI server
+- **PostgreSQL + SQLAlchemy**: persistent medication catalogue
 
 ### Frontend
 - **React 19**: UI framework
@@ -285,7 +355,11 @@ npm run lint     # Run linter
 Create `backend/.env`:
 
 ```env
-# Required
+# Required database connection and catalogue write key
+DATABASE_URL=postgresql+psycopg://medcover:medcover@localhost:5432/medcover
+ADMIN_API_KEY=choose-a-long-random-secret
+
+# Required external services
 GROQ_API_KEY=your_groq_api_key_here
 OCR_SPACE_API_KEY=your_api_key_here
 
@@ -299,7 +373,8 @@ GROQ_TEXT_MODEL=openai/gpt-oss-20b
 
 ### Adding New Medications
 
-Edit `backend/data/medications.json` to add new medications:
+Use `POST /api/medications` with the `X-Admin-Key` header. The JSON file is
+only an initial seed and is no longer edited after PostgreSQL is running:
 
 ```json
 {

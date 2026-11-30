@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Smart MedCover Assistant - Startup Script
+# PharmaVision-AI - Startup Script
 # Runs both backend and frontend servers
 
 set -e
@@ -8,7 +8,7 @@ set -e
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BACKEND_DIR="$PROJECT_DIR/backend"
 
-echo "🚀 Starting Smart MedCover Assistant..."
+echo "🚀 Starting PharmaVision-AI..."
 echo ""
 
 # Check if venv exists, create if not

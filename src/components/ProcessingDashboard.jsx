@@ -16,7 +16,7 @@ function ProcessingDashboard({ steps, isComplete }) {
         <section className="processing-dashboard">
             <div className="processing-card">
                 <h3 className="processing-title">
-                    {isComplete ? '✅ Analysis Complete' : '⚙️ Processing NLP Pipeline...'}
+                    {isComplete ? '✅ Analyse terminée' : '⚙️ Analyse NLP en cours…'}
                 </h3>
 
                 <div className="processing-steps">

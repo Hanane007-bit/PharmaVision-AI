@@ -1,22 +1,22 @@
 /* ========================================
-   Smart MedCover Assistant - Styles
+   PharmaVision-AI - Styles
    Premium dark theme with gradients
    ======================================== */
 
 :root {
   /* Color palette */
-  --bg-primary: #0a0f1c;
-  --bg-secondary: #111827;
-  --bg-card: #1a1f35;
-  --bg-card-hover: #242a45;
+  --bg-primary: #f6f8fc;
+  --bg-secondary: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f8faff;
 
-  --text-primary: #f0f4f8;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  --text-primary: #172033;
+  --text-secondary: #526078;
+  --text-muted: #7b879b;
 
-  --accent-primary: #6366f1;
-  --accent-secondary: #8b5cf6;
-  --accent-gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #a855f7 100%);
+  --accent-primary: #2563eb;
+  --accent-secondary: #1d4ed8;
+  --accent-gradient: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
 
   --success: #22c55e;
   --success-bg: rgba(34, 197, 94, 0.1);
@@ -49,10 +49,10 @@
   --radius-xl: 24px;
 
   /* Shadows */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
-  --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.5);
-  --shadow-glow: 0 0 30px rgba(99, 102, 241, 0.3);
+  --shadow-sm: 0 1px 3px rgba(23, 32, 51, 0.06);
+  --shadow-md: 0 8px 20px rgba(23, 32, 51, 0.08);
+  --shadow-lg: 0 16px 36px rgba(23, 32, 51, 0.1);
+  --shadow-glow: 0 10px 24px rgba(37, 99, 235, 0.14);
 }
 
 * {
@@ -80,10 +80,10 @@ body {
 }
 
 .header {
-  background: linear-gradient(180deg, var(--bg-secondary) 0%, transparent 100%);
-  padding: var(--space-xl) var(--space-lg);
+  background: rgba(255, 255, 255, .92);
+  padding: 1.4rem var(--space-lg) 1.1rem;
   text-align: center;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid #e7ecf4;
 }
 
 .header-content {
@@ -100,23 +100,51 @@ body {
 }
 
 .logo-icon {
-  font-size: 2.5rem;
-  filter: drop-shadow(0 0 10px rgba(99, 102, 241, 0.5));
+  width: 2.45rem;
+  height: 2.45rem;
+  filter: none;
 }
 
 .logo h1 {
-  font-size: 2rem;
+  font-size: 1.75rem;
   font-weight: 700;
-  background: var(--accent-gradient);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  color: var(--text-primary);
 }
 
 .subtitle {
   color: var(--text-secondary);
   font-size: 1.1rem;
 }
+
+.app-nav { display: flex; justify-content: center; gap: 0.5rem; margin-top: 1rem; }
+.app-nav button { background: transparent; border: 1px solid #dbe3ef; color: var(--text-secondary); border-radius: 999px; padding: .45rem 1rem; }
+.app-nav button.active { background: var(--accent-primary); border-color: var(--accent-primary); color: white; }
+
+.catalogue-page { max-width: 1180px; margin: 0 auto; }
+.catalogue-heading { margin-bottom: 1.5rem; }
+.catalogue-heading h2 { font-size: 1.8rem; margin: .15rem 0; }
+.catalogue-heading p { color: var(--text-secondary); }
+.eyebrow { color: var(--accent-secondary) !important; font-size: .8rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.catalogue-grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 1.25rem; align-items: start; }
+.catalogue-card { background: var(--bg-card); border: 1px solid #e4eaf3; border-radius: var(--radius-lg); padding: 1.25rem; box-shadow: var(--shadow-sm); }
+.catalogue-card h3 { margin-bottom: 1rem; }
+.catalogue-search, .form-columns { display: grid; gap: .65rem; }
+.catalogue-search { grid-template-columns: 1fr auto; margin-bottom: 1rem; }
+.catalogue-card input, .catalogue-card textarea { width: 100%; margin-top: .3rem; border: 1px solid #d8e1ee; background: #fff; color: var(--text-primary); border-radius: .5rem; padding: .65rem; font: inherit; }
+.medication-form { display: grid; gap: .7rem; }
+.medication-form label { color: var(--text-secondary); font-size: .9rem; }
+.medication-form small { color: var(--text-muted); }
+.form-columns { grid-template-columns: 1fr 1fr; }
+.medication-list { max-height: 520px; overflow: auto; }
+.medication-row { display: flex; justify-content: space-between; gap: 1rem; padding: .85rem 0; border-top: 1px solid #edf1f6; }
+.medication-row strong { display: block; }
+.medication-row p, .medication-row span, .catalogue-empty { color: var(--text-secondary); font-size: .88rem; }
+.catalogue-delete { align-self: center; background: transparent; color: #fca5a5; border: 1px solid rgba(239,68,68,.4); border-radius: .4rem; padding: .35rem .5rem; }
+.catalogue-actions, .catalogue-form-actions { display: flex; align-items: center; gap: .5rem; }
+.catalogue-edit { align-self: center; background: transparent; color: var(--accent-primary); border: 1px solid #bfdbfe; border-radius: .4rem; padding: .35rem .5rem; }
+.catalogue-message { padding: .75rem 1rem; border-radius: .5rem; margin-bottom: 1rem; }
+.catalogue-message.success { color: #bbf7d0; background: var(--success-bg); }.catalogue-message.error { color: #fecaca; background: var(--danger-bg); }
+@media (max-width: 800px) { .catalogue-grid { grid-template-columns: 1fr; }.form-columns { grid-template-columns: 1fr; }.catalogue-search { grid-template-columns: 1fr; } }
 
 .main {
   flex: 1;

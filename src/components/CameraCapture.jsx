@@ -1,6 +1,13 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 
-function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase = 'http://localhost:8000/api' }) {
+const getQualityMessage = (wordCount, confidence) => {
+    if (wordCount >= 15 && confidence >= 0.4) return '✅ Prêt à capturer !'
+    if (wordCount < 8) return 'Rapprochez-vous du texte'
+    if (confidence < 0.3) return 'Améliorez l’éclairage ou la mise au point'
+    return 'Qualité en amélioration…'
+}
+
+function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase = '/api' }) {
     const [isStreaming, setIsStreaming] = useState(false)
     const [capturedImage, setCapturedImage] = useState(null)
     const [optimizedImage, setOptimizedImage] = useState(null) // Compressed version for API
@@ -15,6 +22,8 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
     const streamRef = useRef(null)
     const scanIntervalRef = useRef(null)
     const scanCountRef = useRef(0)
+    const scanInFlightRef = useRef(false)
+    const containsMedicalNameRef = useRef(null)
 
     // Minimum requirements for auto-capture
     const MIN_WORDS_REQUIRED = 15
@@ -38,7 +47,7 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                 setIsStreaming(true)
             }
         } catch (err) {
-            setError('Could not access camera. Please allow camera permissions.')
+            setError('Impossible d’accéder à la caméra. Autorisez son utilisation dans le navigateur.')
             console.error('Camera error:', err)
         }
     }, [])
@@ -228,7 +237,7 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
         // Split on more characters including special ones, but also extract words that might have special chars attached
         // First, try splitting on common delimiters
         let words = textLower
-            .split(/[\s\-_.,;:!?()[\]{}|\\\/<>"']+/)
+            .split(/[\s\-_.,;:!?()[\]{}|\\/<>"']+/)
             .filter(word => word.length >= 3) // Only check words with 3+ characters
         
         // Also extract potential words by removing special characters from the beginning/end
@@ -328,14 +337,17 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
         
         return false
     }
+    containsMedicalNameRef.current = containsMedicalName
 
     // Cloud OCR detects package text during the preview. Cloud vision runs only
     // after capture, avoiding a paid vision request every 1.5 seconds.
     const quickScan = useCallback(async () => {
-        if (!isStreaming || isLoading) return
+        if (!isStreaming || isLoading || scanInFlightRef.current) return
 
         const imageData = captureFrame()
         if (!imageData) return
+
+        scanInFlightRef.current = true
 
         try {
             setScanProgress(prev => (prev + 1) % 4)
@@ -362,9 +374,9 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                         const extractedText = ocrResult.text || ''
 
                         // Check if medical name is detected in OCR text
-                        if (containsMedicalName(extractedText)) {
+                        if (containsMedicalNameRef.current?.(extractedText)) {
                             medicalDetected = true
-                            detectedName = 'Medical Package Detected'
+                            detectedName = 'Emballage de médicament détecté'
                             matchConfidence = confidence
                         }
 
@@ -380,17 +392,21 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                             confidence: Math.round(confidence * 100),
                             quality,
                             message: medicalDetected 
-                                ? `✅ ${detectedName} detected!` 
+                                ? `✅ ${detectedName} !`
                                 : getQualityMessage(wordCount, confidence),
                             medicalDetected,
                             detectedName
                         })
                     }
                 } else {
+                    if (response.status === 503) {
+                        setAutoScan(false)
+                        setError('OCR indisponible : configurez OCR_SPACE_API_KEY avant d’activer le scan automatique.')
+                    }
                     setScanStatus({ 
                         detected: 0, 
                         quality: 'poor', 
-                        message: medicalDetected ? `✅ ${detectedName} detected!` : 'Scanning...',
+                        message: medicalDetected ? `✅ ${detectedName} !` : 'Analyse en cours…',
                         medicalDetected,
                         detectedName
                     })
@@ -401,7 +417,7 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                     detected: 0,
                     confidence: Math.round(matchConfidence * 100),
                     quality: 'good',
-                    message: `✅ ${detectedName} detected!`,
+                    message: `✅ ${detectedName} !`,
                     medicalDetected: true,
                     detectedName
                 })
@@ -437,23 +453,13 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
             setScanStatus({ 
                 detected: 0, 
                 quality: 'error', 
-                message: 'Scanning...',
+                message: 'Analyse en cours…',
                 medicalDetected: false
             })
+        } finally {
+            scanInFlightRef.current = false
         }
-    }, [isStreaming, isLoading, captureFrame, apiBase, autoScan, stopCamera, onImageCapture, visionMode])
-
-    const getQualityMessage = (wordCount, confidence) => {
-        if (wordCount >= MIN_WORDS_REQUIRED && confidence >= MIN_CONFIDENCE) {
-            return '✅ Ready to capture!'
-        } else if (wordCount < 8) {
-            return 'Move closer to the text'
-        } else if (confidence < 0.3) {
-            return 'Improve lighting or focus'
-        } else {
-            return 'Getting better...'
-        }
-    }
+    }, [isStreaming, isLoading, captureFrame, apiBase, autoScan, stopCamera, onImageCapture, onVisionRecognize, visionMode])
 
     // Start/stop auto-scanning
     useEffect(() => {
@@ -514,20 +520,20 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
     return (
         <div className="camera-capture">
             <div className="camera-header">
-                <h3>📷 Camera Capture</h3>
-                <p>Point camera at medication packaging</p>
+                <h3>📷 Analyse par caméra</h3>
+                <p>Pointez la caméra vers l’emballage du médicament</p>
                 <div className="mode-toggle">
                     <button
                         className={`mode-btn ${visionMode ? 'active' : ''}`}
                         onClick={toggleVisionMode}
-                        title="Cloud AI analyzes the captured image"
+                        title="L’IA analyse l’image capturée"
                     >
-                        {visionMode ? '🧠 Vision AI' : '📝 OCR Mode'}
+                        {visionMode ? '🧠 Vision IA' : '📝 Mode OCR'}
                     </button>
                     <span className="mode-info">
                         {visionMode
-                            ? '☁️ Cloud AI analyzes the captured image'
-                            : '📄 Extracts text then analyzes'}
+                            ? '☁️ L’IA analyse l’image capturée'
+                            : '📄 Extrait le texte puis l’analyse'}
                     </span>
                 </div>
             </div>
@@ -542,7 +548,7 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                 {!isStreaming && !capturedImage && (
                     <div className="camera-placeholder">
                         <span className="camera-icon">📷</span>
-                        <p>Click "Start Camera" to begin</p>
+                        <p>Cliquez sur « Démarrer la caméra »</p>
                     </div>
                 )}
 
@@ -555,7 +561,7 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                 />
 
                 {capturedImage && (
-                    <img src={capturedImage} alt="Captured" className="captured-image" />
+                    <img src={capturedImage} alt="Image capturée" className="captured-image" />
                 )}
 
                 <canvas ref={canvasRef} style={{ display: 'none' }} />
@@ -569,17 +575,17 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                         <div className="scan-info">
                             {scanStatus.medicalDetected ? (
                                 <>
-                                    <span className="scan-medical-name">📦 {scanStatus.detectedName || 'Medical Package'}</span>
+                                    <span className="scan-medical-name">📦 {scanStatus.detectedName || 'Emballage médical'}</span>
                                     {scanStatus.confidence > 0 && (
-                                        <span className="scan-confidence">{scanStatus.confidence}% match</span>
+                                        <span className="scan-confidence">{scanStatus.confidence} % de correspondance</span>
                                     )}
                                     <span className="scan-message">{scanStatus.message}</span>
                                 </>
                             ) : (
                                 <>
-                                    <span className="scan-words">{scanStatus.detected} words detected</span>
+                                    <span className="scan-words">{scanStatus.detected} mots détectés</span>
                                     {scanStatus.confidence > 0 && (
-                                        <span className="scan-confidence">{scanStatus.confidence}% confidence</span>
+                                        <span className="scan-confidence">confiance {scanStatus.confidence} %</span>
                                     )}
                                     <span className="scan-message">{scanStatus.message}</span>
                                 </>
@@ -596,7 +602,7 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                         onClick={startCamera}
                         disabled={isLoading}
                     >
-                        📷 Start Camera
+                        📷 Démarrer la caméra
                     </button>
                 )}
 
@@ -606,19 +612,19 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                             className={`btn ${autoScan ? 'btn-autoscan-active' : 'btn-secondary'}`}
                             onClick={toggleAutoScan}
                         >
-                            {autoScan ? '🔄 Auto-Scan ON' : '🔄 Enable Auto-Scan'}
+                            {autoScan ? '🔄 Scan automatique activé' : '🔄 Activer le scan automatique'}
                         </button>
                         <button
                             className="btn btn-primary capture-btn"
                             onClick={captureImage}
                         >
-                            📸 Manual Capture
+                            📸 Capturer
                         </button>
                         <button
                             className="btn btn-secondary"
                             onClick={stopCamera}
                         >
-                            ✕ Cancel
+                            ✕ Annuler
                         </button>
                     </>
                 )}
@@ -630,27 +636,27 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                             onClick={analyzeImage}
                             disabled={isLoading}
                         >
-                            {isLoading ? '⏳ Processing...' : '🔍 Analyze Image'}
+                            {isLoading ? '⏳ Analyse en cours…' : '🔍 Analyser l’image'}
                         </button>
                         <button
                             className="btn btn-secondary"
                             onClick={retakePhoto}
                             disabled={isLoading}
                         >
-                            🔄 Retake
+                            🔄 Reprendre
                         </button>
                     </>
                 )}
             </div>
 
             <div className="camera-tips">
-                <p><strong>💡 Auto-Scan Feature:</strong></p>
+                <p><strong>💡 Scan automatique :</strong></p>
                 <ul>
-                    <li>Enable Auto-Scan to automatically capture when a medical package is recognized</li>
-                    <li>Uses cloud OCR for live detection and cloud AI once the image is captured</li>
-                    <li>💊 icon = Medical package detected - will auto-capture in 2 scans</li>
-                    <li>✅ icon = Good text quality - will auto-capture if medical name found</li>
-                    <li>Hold steady when medical package is detected</li>
+                    <li>Activez-le pour capturer automatiquement un emballage reconnu.</li>
+                    <li>La détection utilise l’OCR et l’analyse complète utilise l’IA.</li>
+                    <li>💊 indique qu’un emballage médical a été détecté.</li>
+                    <li>✅ indique une qualité de texte suffisante.</li>
+                    <li>Gardez le téléphone stable pendant la détection.</li>
                 </ul>
             </div>
         </div>

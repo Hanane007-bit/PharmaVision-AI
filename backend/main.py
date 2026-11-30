@@ -1,5 +1,5 @@
 """
-Smart MedCover Assistant - FastAPI Backend
+PharmaVision-AI - FastAPI Backend
 
 NLP-focused medical packaging text analyzer.
 """
@@ -26,10 +26,11 @@ except ImportError:
                     os.environ[key.strip()] = value.strip()
 
 from api.routes import router as api_router
+from database import initialize_database
 
 # Create FastAPI app
 app = FastAPI(
-    title="Smart MedCover Assistant",
+    title="PharmaVision-AI",
     description="""
     NLP-focused medical packaging text analyzer.
     
@@ -53,10 +54,16 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-# Configure CORS
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
+    if origin.strip()
+]
+
+# Configure CORS. Set CORS_ORIGINS to the deployed frontend domain(s).
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allow all origins in development
+    allow_origins=cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -66,11 +73,17 @@ app.add_middleware(
 app.include_router(api_router, prefix="/api")
 
 
+@app.on_event("startup")
+def startup() -> None:
+    """Ensure PostgreSQL schema exists and import the initial catalogue once."""
+    initialize_database()
+
+
 @app.get("/")
 async def root():
     """Root endpoint with API information."""
     return {
-        "name": "Smart MedCover Assistant",
+        "name": "PharmaVision-AI",
         "version": "1.0.0",
         "description": "NLP-focused medical packaging text analyzer",
         "documentation": "/docs",
