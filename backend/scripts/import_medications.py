@@ -14,7 +14,7 @@ from typing import Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from database import Medication, SessionLocal, initialize_database  # noqa: E402
+from database import Medication, SessionLocal, initialize_database, make_product_key  # noqa: E402
 
 
 ALIASES = {
@@ -26,6 +26,9 @@ ALIASES = {
     "category": ("product type", "category", "categorie", "classe therapeutique", "classe", "purpose"),
     "description": ("description", "indications and usage", "intended use of the device", "indication", "indications", "purpose"),
     "keywords": ("keywords", "mots cles", "mots-cles", "keywords ocr"),
+    "presentation": ("presentation", "conditionnement", "packaging"),
+    "product_key": ("product key", "product_key"),
+    "commercialization_status": ("commercialization status", "commercialisation status", "statut de commercialisation", "statut"),
 }
 
 
@@ -40,6 +43,16 @@ def clean(value: object) -> str:
     if isinstance(value, list):
         return ", ".join(clean(item) for item in value if clean(item))
     return " ".join(str(value or "").strip().split())
+
+
+def optional_number(value: object) -> float | None:
+    """Keep a numeric price when supplied; empty values remain null."""
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def short_label_name(value: str) -> str:
@@ -118,19 +131,44 @@ def map_row(row: dict, default_category: str, source_name: str) -> dict | None:
         name = short_label_name(name)
     if not name:
         return None
-    keywords = [word.strip() for word in find("keywords").replace(";", ",").split(",") if word.strip()]
+    raw_keywords = row.get("keywords")
+    if isinstance(raw_keywords, list):
+        keywords = [clean(word).lower() for word in raw_keywords if clean(word)]
+    else:
+        keywords = [word.strip() for word in find("keywords").replace(";", ",").split(",") if word.strip()]
     keywords.extend([name, find("brand"), find("active_ingredient")])
     keywords = list(dict.fromkeys(keyword.lower() for keyword in keywords if keyword))
 
+    # AMMPS exports use null to mean that clinical metadata was not supplied.
+    # Preserve that distinction instead of replacing it with placeholder text.
+    is_catalogue_record = any(key in row for key in (
+        "product_key", "presentation", "ppv", "ph", "commercialization_status", "source",
+    ))
+    presentation = find("presentation") or None
+    active_ingredient = find("active_ingredient") or None
+    dosage = find("dosage") or None
+    form = find("form") or None
+    product_key = find("product_key") or make_product_key(
+        name, dosage, form, presentation, active_ingredient,
+    )
+
     return {
+        "product_key": product_key[:255],
         "name": name[:255],
         "brand": (find("brand") or None)[:120] if find("brand") else None,
-        "active_ingredient": (find("active_ingredient") or None)[:255] if find("active_ingredient") else None,
-        "dosage": (find("dosage") or None)[:100] if find("dosage") else None,
-        "form": (find("form") or None)[:120] if find("form") else None,
-        "category": (find("category") or default_category)[:160],
-        "description": find("description") or f"Importé depuis {source_name}. À compléter et valider.",
+        "active_ingredient": active_ingredient[:255] if active_ingredient else None,
+        "dosage": dosage[:100] if dosage else None,
+        "form": form[:120] if form else None,
+        "presentation": presentation,
+        "category": (find("category") or (None if is_catalogue_record else default_category)),
+        "description": find("description") or (None if is_catalogue_record else f"Importé depuis {source_name}. À compléter et valider."),
         "keywords": keywords,
+        "ppv": optional_number(row.get("ppv")),
+        "ph": optional_number(row.get("ph")),
+        "price_currency": clean(row.get("price_currency")) or None,
+        "commercialization_status": find("commercialization_status") or None,
+        "source": row.get("source") if isinstance(row.get("source"), dict) else None,
+        "detailed_info": row.get("detailed_info") if isinstance(row.get("detailed_info"), dict) else None,
     }
 
 
@@ -166,15 +204,15 @@ def main() -> int:
     initialize_database()
     created = updated = duplicates = 0
     with SessionLocal() as db:
-        # Keep an in-memory index so duplicate names in a source file never
-        # reach PostgreSQL's unique constraint during the final commit.
-        existing_by_name = {
-            medication.name.casefold(): medication
+        # product_key includes strength/presentation, unlike a commercial name.
+        existing_by_key = {
+            medication.product_key: medication
             for medication in db.query(Medication).all()
+            if medication.product_key
         }
         for payload in mapped:
-            key = payload["name"].casefold()
-            existing = existing_by_name.get(key)
+            key = payload["product_key"]
+            existing = existing_by_key.get(key)
             if existing:
                 if args.update_existing:
                     for field, value in payload.items():
@@ -185,7 +223,7 @@ def main() -> int:
                 continue
             medication = Medication(**payload)
             db.add(medication)
-            existing_by_name[key] = medication
+            existing_by_key[key] = medication
             created += 1
         db.commit()
     print(f"Import terminé : {created} créé(s), {updated} mis à jour, {duplicates} doublon(s) ignoré(s).")

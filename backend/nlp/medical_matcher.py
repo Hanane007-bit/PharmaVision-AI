@@ -1,5 +1,5 @@
 import re
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from difflib import SequenceMatcher
 from sqlalchemy import select
 
@@ -7,6 +7,61 @@ from database import Medication, SessionLocal
 
 class MedicalMatcher:
     """Matches raw text to known medical products using fuzzy logic."""
+
+    @staticmethod
+    def _normalise_detailed_info(medication: Dict[str, Any]) -> Dict[str, Any]:
+        """Support both the legacy UI schema and imported catalogue metadata.
+
+        The bundled catalogue uses ``instructions``, ``warnings`` and
+        ``storage``. Imported records can instead contain the more natural
+        French keys ``posologie``, ``contre_indications`` and ``conservation``.
+        Expose a single UI-ready representation without discarding the source
+        fields.
+        """
+        info = dict(medication.get("detailed_info") or {})
+        if not info:
+            return info
+
+        info.setdefault("product", {
+            "name": medication.get("name") or "",
+            "active_ingredient": medication.get("active_ingredient") or "",
+            "strength": medication.get("dosage") or "",
+            "form": medication.get("form") or "",
+        })
+
+        if not info.get("instructions"):
+            posologie = info.get("posologie")
+            if posologie:
+                info["instructions"] = {
+                    "dosage": posologie,
+                    "frequency": None,
+                    "max_daily": None,
+                    "duration": None,
+                    "administration": None,
+                    "special_instructions": [],
+                }
+
+        if not info.get("warnings"):
+            warnings = []
+            for text in info.get("contre_indications") or []:
+                if text:
+                    warnings.append({"type": "contraindication", "text": text, "severity": "high"})
+            for text in info.get("avertissements") or []:
+                if text:
+                    warnings.append({"type": "precaution", "text": text, "severity": "medium"})
+            for text in info.get("effets_indesirables") or []:
+                if text:
+                    warnings.append({"type": "side_effect", "text": text, "severity": "low"})
+            if warnings:
+                info["warnings"] = warnings
+
+        if not info.get("storage") and info.get("conservation"):
+            info["storage"] = {
+                "conditions": info["conservation"],
+                "expiration": None,
+            }
+
+        return info
     
     def _load_medications(self) -> List[Dict]:
         """Always read from PostgreSQL so changes are visible without a restart."""
@@ -40,7 +95,9 @@ class MedicalMatcher:
             score = 0.0
             
             # 1. Check for brand name match (weighted heavily)
-            brand = med['brand'].lower()
+            # AMMPS records may not distinguish a brand from the product name.
+            # Use the name as a search fallback and never call string methods on null.
+            brand = (med.get('brand') or med.get('name') or '').lower()
             brand_normalized = self._normalize_text(brand)
             
             # Check multiple ways: exact match, normalized match, and fuzzy match
@@ -69,7 +126,7 @@ class MedicalMatcher:
             # 2. Check for keywords (with fuzzy matching)
             keywords_matched = 0
             for keyword in med.get('keywords', []):
-                keyword_lower = keyword.lower()
+                keyword_lower = str(keyword).lower()
                 keyword_normalized = self._normalize_text(keyword_lower)
                 
                 # Check in both original and normalized text
@@ -114,18 +171,18 @@ class MedicalMatcher:
             # Return all available information about the medication
             result = {
                 "name": best_match['name'],
-                "brand": best_match.get('brand', ''),
-                "active_ingredient": best_match.get('active_ingredient', ''),
-                "dosage": best_match.get('dosage', ''),
-                "form": best_match.get('form', ''),
-                "category": best_match['category'],
-                "description": best_match['description'],
+                "brand": best_match.get('brand') or '',
+                "active_ingredient": best_match.get('active_ingredient') or '',
+                "dosage": best_match.get('dosage') or '',
+                "form": best_match.get('form') or '',
+                "category": best_match.get('category') or '',
+                "description": best_match.get('description') or '',
                 "keywords": best_match.get('keywords', []),
                 "confidence": min(1.0, highest_score)
             }
             # Include detailed_info if available
-            if 'detailed_info' in best_match:
-                result['detailed_info'] = best_match['detailed_info']
+            if best_match.get('detailed_info'):
+                result['detailed_info'] = self._normalise_detailed_info(best_match)
             return result
             
         return None

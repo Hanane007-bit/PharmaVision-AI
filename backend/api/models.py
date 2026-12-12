@@ -20,15 +20,22 @@ class AnalyzeFileRequest(BaseModel):
 
 
 class MedicationBase(BaseModel):
+    product_key: Optional[str] = Field(default=None, max_length=255)
     name: str = Field(..., min_length=2, max_length=255)
     brand: Optional[str] = Field(default=None, max_length=120)
     active_ingredient: Optional[str] = Field(default=None, max_length=255)
     dosage: Optional[str] = Field(default=None, max_length=100)
     form: Optional[str] = Field(default=None, max_length=120)
+    presentation: Optional[str] = None
     category: Optional[str] = Field(default=None, max_length=160)
     description: Optional[str] = None
     keywords: List[str] = Field(default_factory=list)
     detailed_info: Optional[Dict[str, Any]] = None
+    ppv: Optional[float] = Field(default=None, ge=0)
+    ph: Optional[float] = Field(default=None, ge=0)
+    price_currency: Optional[str] = Field(default=None, max_length=8)
+    commercialization_status: Optional[str] = Field(default=None, max_length=80)
+    source: Optional[Dict[str, Any]] = None
 
 
 class MedicationCreate(MedicationBase):
@@ -36,15 +43,22 @@ class MedicationCreate(MedicationBase):
 
 
 class MedicationUpdate(BaseModel):
+    product_key: Optional[str] = Field(default=None, max_length=255)
     name: Optional[str] = Field(default=None, min_length=2, max_length=255)
     brand: Optional[str] = Field(default=None, max_length=120)
     active_ingredient: Optional[str] = Field(default=None, max_length=255)
     dosage: Optional[str] = Field(default=None, max_length=100)
     form: Optional[str] = Field(default=None, max_length=120)
+    presentation: Optional[str] = None
     category: Optional[str] = Field(default=None, max_length=160)
     description: Optional[str] = None
     keywords: Optional[List[str]] = None
     detailed_info: Optional[Dict[str, Any]] = None
+    ppv: Optional[float] = Field(default=None, ge=0)
+    ph: Optional[float] = Field(default=None, ge=0)
+    price_currency: Optional[str] = Field(default=None, max_length=8)
+    commercialization_status: Optional[str] = Field(default=None, max_length=80)
+    source: Optional[Dict[str, Any]] = None
 
 
 class MedicationResponse(MedicationBase):

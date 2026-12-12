@@ -20,6 +20,7 @@ function App() {
   const [processingSteps, setProcessingSteps] = useState([])
   const [ocrResult, setOcrResult] = useState(null)
   const [activePage, setActivePage] = useState('analyze')
+  const [language, setLanguage] = useState('fr')
 
   const handleAnalyze = async (text) => {
     setInputText(text)
@@ -210,6 +211,11 @@ function App() {
             <h1>PharmaVision-AI</h1>
           </div>
           <p className="subtitle">Analyse intelligente des emballages de médicaments</p>
+          <div className="language-switcher" aria-label="Langue de l’interface">
+            <button className={language === 'fr' ? 'active' : ''} onClick={() => setLanguage('fr')}>FR</button>
+            <button className={language === 'en' ? 'active' : ''} onClick={() => setLanguage('en')}>EN</button>
+            <button className={language === 'ar' ? 'active' : ''} onClick={() => setLanguage('ar')}>العربية</button>
+          </div>
           <nav className="app-nav" aria-label="Navigation principale">
             <button className={activePage === 'analyze' ? 'active' : ''} onClick={() => setActivePage('analyze')}>Analyse</button>
             <button className={activePage === 'catalogue' ? 'active' : ''} onClick={() => setActivePage('catalogue')}>Catalogue</button>
@@ -219,7 +225,7 @@ function App() {
 
       <main className="main">
         <div className="container">
-          {activePage === 'catalogue' ? <MedicationCatalog apiBase={API_BASE} /> : <>
+          {activePage === 'catalogue' ? <MedicationCatalog apiBase={API_BASE} language={language} /> : <>
           {!results && !visionResults ? (
             <>
               {/* Input Mode Tabs */}

@@ -165,7 +165,10 @@ class OutputFormatter:
         # From entities
         if 'drug_name' in grouped and grouped['drug_name']:
             entity = grouped['drug_name'][0]
-            product['name'] = entity['value']
+            # A catalogue match identifies the full commercial presentation;
+            # OCR entities often retain only the first word of that name.
+            if not product['name']:
+                product['name'] = entity['value']
             product['confidence'] = max(product['confidence'], entity.get('confidence', 0.8))
         
         if 'active_ingredient' in grouped and grouped['active_ingredient']:
@@ -215,6 +218,11 @@ class OutputFormatter:
             purpose['category'] = closest_match.get('category')
             purpose['description'] = closest_match.get('description')
             purpose['confidence'] = closest_match.get('confidence', 0.8)
+            catalogue_indications = closest_match.get('detailed_info', {}).get('indications') or []
+            purpose['indications'].extend(
+                indication for indication in catalogue_indications
+                if isinstance(indication, str) and indication.strip()
+            )
         
         # From LLM analysis
         if llm_analysis and 'product_summary' in llm_analysis:

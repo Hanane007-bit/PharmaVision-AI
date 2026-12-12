@@ -41,7 +41,7 @@ from .models import (
     MedicationResponse,
     MedicationUpdate,
 )
-from database import Medication, get_db
+from database import Medication, get_db, make_product_key
 
 from nlp.preprocessing import preprocess_text
 from nlp.entity_extractor import extract_entities
@@ -69,7 +69,7 @@ def require_catalogue_admin(x_admin_key: Optional[str] = Header(default=None)):
 @router.get("/medications", response_model=list[MedicationResponse])
 def list_medications(
     search: Optional[str] = Query(default=None, min_length=1),
-    limit: int = Query(default=50, ge=1, le=100),
+    limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
@@ -99,13 +99,19 @@ def create_medication(
     db: Session = Depends(get_db),
     _: None = Depends(require_catalogue_admin),
 ):
-    medication = Medication(**payload.model_dump())
+    values = payload.model_dump()
+    if not values.get("product_key"):
+        values["product_key"] = make_product_key(
+            values["name"], values.get("dosage"), values.get("form"),
+            values.get("presentation"), values.get("active_ingredient"),
+        )
+    medication = Medication(**values)
     db.add(medication)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail="A medication with this name already exists")
+        raise HTTPException(status_code=409, detail="A medication with this product key already exists")
     except SQLAlchemyError:
         db.rollback()
         logger.exception("Unable to write medication catalogue")
@@ -133,7 +139,7 @@ def update_medication(
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail="A medication with this name already exists")
+        raise HTTPException(status_code=409, detail="A medication with this product key already exists")
     except SQLAlchemyError:
         db.rollback()
         logger.exception("Unable to update medication catalogue")
