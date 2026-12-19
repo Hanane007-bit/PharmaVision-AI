@@ -177,6 +177,24 @@ class PreventionResponse(BaseModel):
     disclaimer: str
 
 
+class RiskPredictionRequest(BaseModel):
+    """Non-clinical features used by the educational MLOps risk demo."""
+    age: int = Field(..., ge=0, le=120)
+    medication_count: int = Field(..., ge=0, le=50)
+    allergies_count: int = Field(default=0, ge=0, le=50)
+    chronic_conditions_count: int = Field(default=0, ge=0, le=50)
+    kidney_impairment: bool = False
+    liver_impairment: bool = False
+    high_risk_interaction_count: int = Field(default=0, ge=0, le=20)
+
+
+class RiskPredictionResponse(BaseModel):
+    risk_level: str
+    confidence: float
+    model_version: str
+    disclaimer: str
+
+
 # Response Models - Nested structures
 class ProductInfo(BaseModel):
     """Product information."""

@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: PharmaVision
+    folder: PharmaVision
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,26 @@
+schema: '2.0'
+stages:
+  train-risk-model:
+    cmd: cd backend && venv/bin/python -m ml.train
+    deps:
+    - path: backend/ml/data/medication_risk.csv
+      hash: md5
+      md5: 05ff666672fd4904e23f3380a39ae4b2
+      size: 746
+    - path: backend/ml/schema.py
+      hash: md5
+      md5: 959072590e374a83168108a2d217de9e
+      size: 907
+    - path: backend/ml/train.py
+      hash: md5
+      md5: 81067211640694bea5aa4ec8eb8eb9c8
+      size: 2573
+    outs:
+    - path: backend/ml/artifacts/metrics.json
+      hash: md5
+      md5: 35197bff17eeb47b9b6b48944c48fe21
+      size: 96
+    - path: backend/ml/artifacts/risk_model.joblib
+      hash: md5
+      md5: eea84e27bbcb58dfbea523686ab74bae
+      size: 3141

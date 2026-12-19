@@ -45,6 +45,7 @@ from .models import (
     PrescriptionAnalyzeRequest, PrescriptionResponse, ActiveTreatmentPayload,
     ActiveTreatmentResponse, TreatmentStatusPayload,
     SafetyCheckRequest, SafetyCheckResponse, PreventionResponse,
+    RiskPredictionRequest, RiskPredictionResponse,
 )
 from database import Medication, User, HealthProfile, Prescription, ActiveTreatment, get_db, make_product_key
 from auth import create_token, hash_password, read_token, verify_password
@@ -59,9 +60,24 @@ from nlp.llm_analyzer import analyze_with_llm
 from nlp.output_formatter import format_output
 from nlp.medical_matcher import get_closest_match
 from data.samples import get_samples_list, get_sample, get_all_samples
+from ml.predictor import ModelUnavailableError, predict_risk
 
 
 router = APIRouter()
+
+
+@router.post("/predict-risk", response_model=RiskPredictionResponse)
+def predict_medication_risk(payload: RiskPredictionRequest):
+    """Educational baseline only; it is never medical advice or a prescription decision."""
+    try:
+        result = predict_risk(payload.model_dump())
+    except ModelUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return RiskPredictionResponse(
+        **result,
+        disclaimer=("Prototype pédagogique : ce score ne constitue pas un avis médical. "
+                    "Toute alerte doit être vérifiée par un pharmacien ou un médecin."),
+    )
 
 
 def get_current_user(authorization: Optional[str] = Header(default=None), db: Session = Depends(get_db)) -> User:

@@ -1,0 +1,10 @@
+stages:
+  train-risk-model:
+    cmd: cd backend && venv/bin/python -m ml.train
+    deps:
+      - backend/ml/train.py
+      - backend/ml/schema.py
+      - backend/ml/data/medication_risk.csv
+    outs:
+      - backend/ml/artifacts/risk_model.joblib
+      - backend/ml/artifacts/metrics.json

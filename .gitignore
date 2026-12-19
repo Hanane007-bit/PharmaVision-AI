@@ -76,3 +76,10 @@ htmlcov/
 .mypy_cache/
 .dmypy.json
 dmypy.json
+
+# MLOps generated artefacts and local services
+backend/ml/artifacts/
+backend/ml/reports/
+backend/ml/mlflow.db
+backend/mlruns/
+monitoring/grafana/data/

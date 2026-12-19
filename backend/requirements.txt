@@ -10,3 +10,13 @@ openai
 SQLAlchemy
 psycopg[binary]
 openpyxl
+# MLOps pipeline (no Poetry: dependencies stay in this file)
+pandas>=2.1,<3
+scikit-learn
+pandera
+mlflow
+dvc
+prefect
+evidently
+prometheus-fastapi-instrumentator
+pytest

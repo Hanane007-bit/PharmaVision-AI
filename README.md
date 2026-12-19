@@ -31,6 +31,8 @@ PharmaVision-AI est une application web qui aide à lire et analyser les emballa
 | Base de données | PostgreSQL 16, SQLAlchemy, Psycopg |
 | IA et OCR | Groq, OCR.space, SDK OpenAI-compatible |
 | Traitement de texte | Python, `langdetect`, règles NLP et rapprochement flou |
+| MLOps | Pandas, scikit-learn, Pandera, MLflow, DVC, Prefect, Evidently |
+| Qualité et supervision | pytest, GitHub Actions, Prometheus, Grafana |
 | Outils | Docker Compose, npm, pip |
 
 ## Prérequis
@@ -51,11 +53,66 @@ python3 -m venv backend/venv
 backend/venv/bin/pip install -r backend/requirements.txt
 ```
 
+## Pipeline MLOps
+
+Le projet contient un modèle de référence **pédagogique** qui classe un niveau
+de risque (`low`, `medium`, `high`) à partir de variables synthétiques. Il ne
+remplace pas les alertes existantes, un pharmacien ou un médecin ; il sert à
+démontrer un cycle MLOps complet.
+
+```bash
+# Valider les données avec Pandera, entraîner scikit-learn et enregistrer l'expérience dans MLflow
+cd backend
+python -m ml.train
+
+# Ou exécuter le flux Prefect (validation puis entraînement)
+python -m ml.flow
+
+# Lancer les tests automatisés
+PYTHONPATH=. pytest tests/test_ml_schema.py
+```
+
+Après l'entraînement, l'API expose `POST /api/predict-risk`. Elle renvoie un
+score indicatif et un avertissement explicite : elle ne doit jamais guider une
+décision thérapeutique.
+
+Le dataset d'exemple est dans `backend/ml/data/medication_risk.csv`. DVC décrit
+la reproductibilité de l'entraînement dans `dvc.yaml` : `dvc repro` relance la
+production de l'artefact. Les artefacts générés ne sont pas versionnés par Git.
+Par défaut MLflow utilise une base SQLite locale ; définissez
+`MLFLOW_TRACKING_URI=http://localhost:5000` pour enregistrer les expériences
+dans le serveur MLflow Docker.
+
+Pour suivre les expériences, les métriques et l'API locale :
+
+```bash
+docker compose up -d mlflow prometheus grafana
+```
+
+- MLflow : http://localhost:5000
+- Prometheus : http://localhost:9090
+- Grafana : http://localhost:3000 (identifiants par défaut : `admin` / `admin`)
+- Métriques FastAPI : http://localhost:8000/metrics
+
+Prometheus est configuré pour joindre une API backend lancée sur la machine
+hôte. Sous Linux, remplacez `host.docker.internal:8000` dans
+`monitoring/prometheus.yml` par l'adresse accessible de votre machine.
+
+Pour analyser une dérive de données avec Evidently :
+
+```bash
+cd backend
+python -m ml.monitor chemin/vers/nouveau_lot.csv
+```
+
+GitHub Actions exécute le test du contrat Pandera et le build du frontend à
+chaque `push` et `pull request`, dans `.github/workflows/ci.yml`.
+
 Créez ensuite le fichier `backend/.env` :
 
 ```env
 # Base de données
-DATABASE_URL=postgresql+psycopg://medcover:medcover@localhost:5432/medcover
+DATABASE_URL=postgresql+psycopg://medcover:medcover@localhost:5433/medcover
 
 # Obligatoire pour ajouter, modifier ou supprimer un médicament dans le catalogue
 ADMIN_API_KEY=choisissez-une-cle-secrete-longue
@@ -137,6 +194,7 @@ Le catalogue est automatiquement initialisé depuis `backend/data/medications.js
 | POST | `/api/analyze/file` | Analyse d’un fichier image |
 | POST | `/api/ocr` | Extraction OCR depuis une image |
 | POST | `/api/recognize` | Reconnaissance d’un médicament depuis une image |
+| POST | `/api/predict-risk` | Démonstration de prédiction ML, non clinique et pédagogique |
 | POST | `/api/match-image` | Recherche par image de référence |
 | GET | `/api/medications` | Liste et recherche dans le catalogue |
 | POST / PUT / DELETE | `/api/medications` | Gestion sécurisée du catalogue |
