@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import TextInput from './components/TextInput'
 import CameraCapture from './components/CameraCapture'
 import ProcessingDashboard from './components/ProcessingDashboard'
@@ -6,6 +6,11 @@ import ResultCards from './components/ResultCards'
 import EntityHighlighter from './components/EntityHighlighter'
 import InsightsPanel from './components/InsightsPanel'
 import MedicationCatalog from './components/MedicationCatalog'
+import UserProfile from './components/UserProfile'
+import PrescriptionImport from './components/PrescriptionImport'
+import ActiveTreatments from './components/ActiveTreatments'
+import SafetyAlerts from './components/SafetyAlerts'
+import PreventionAdvice from './components/PreventionAdvice'
 import './App.css'
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
@@ -21,6 +26,40 @@ function App() {
   const [ocrResult, setOcrResult] = useState(null)
   const [activePage, setActivePage] = useState('analyze')
   const [language, setLanguage] = useState('fr')
+  const [authToken, setAuthToken] = useState(() => localStorage.getItem('pharmavision_token') || '')
+  const [authChecked, setAuthChecked] = useState(false)
+
+  useEffect(() => {
+    if (!authToken) { setAuthChecked(true); return }
+    fetch(`${API_BASE}/auth/me`, { headers: { Authorization: `Bearer ${authToken}` } })
+      .then(response => {
+        if (!response.ok) throw new Error('Session expirée')
+        setAuthChecked(true)
+      })
+      .catch(() => {
+        localStorage.removeItem('pharmavision_token')
+        setAuthToken('')
+        setAuthChecked(true)
+      })
+  }, [authToken])
+
+  const handleAuthenticated = (token) => {
+    setAuthToken(token)
+    setActivePage('analyze')
+  }
+
+  const handleLogout = () => {
+    localStorage.removeItem('pharmavision_token')
+    setAuthToken('')
+    setActivePage('analyze')
+  }
+
+  if (!authChecked) return <div className="app auth-loading"><img className="logo-icon" src="/pharmavision-logo.svg" alt="" /><p>Vérification de votre session…</p></div>
+
+  if (!authToken) return <div className="app auth-gate">
+    <header className="header"><div className="header-content"><div className="logo"><img className="logo-icon" src="/pharmavision-logo.svg" alt="Logo PharmaVision-AI" /><h1>PharmaVision-AI</h1></div><p className="subtitle">Votre espace personnel de suivi médicamenteux</p></div></header>
+    <main className="main"><div className="container"><UserProfile apiBase={API_BASE} onAuthenticated={handleAuthenticated} /></div></main>
+  </div>
 
   const handleAnalyze = async (text) => {
     setInputText(text)
@@ -219,13 +258,18 @@ function App() {
           <nav className="app-nav" aria-label="Navigation principale">
             <button className={activePage === 'analyze' ? 'active' : ''} onClick={() => setActivePage('analyze')}>Analyse</button>
             <button className={activePage === 'catalogue' ? 'active' : ''} onClick={() => setActivePage('catalogue')}>Catalogue</button>
+            <button className={activePage === 'profile' ? 'active' : ''} onClick={() => setActivePage('profile')}>Mon dossier</button>
+            <button className={activePage === 'prescriptions' ? 'active' : ''} onClick={() => setActivePage('prescriptions')}>Ordonnances</button>
+            <button className={activePage === 'treatments' ? 'active' : ''} onClick={() => setActivePage('treatments')}>Traitements</button>
+            <button className={activePage === 'alerts' ? 'active' : ''} onClick={() => setActivePage('alerts')}>Alertes</button>
+            <button className={activePage === 'prevention' ? 'active' : ''} onClick={() => setActivePage('prevention')}>Prévention</button>
           </nav>
         </div>
       </header>
 
       <main className="main">
         <div className="container">
-          {activePage === 'catalogue' ? <MedicationCatalog apiBase={API_BASE} language={language} /> : <>
+          {activePage === 'catalogue' ? <MedicationCatalog apiBase={API_BASE} language={language} /> : activePage === 'profile' ? <UserProfile apiBase={API_BASE} onLogout={handleLogout} /> : activePage === 'prescriptions' ? <PrescriptionImport apiBase={API_BASE} /> : activePage === 'treatments' ? <ActiveTreatments apiBase={API_BASE} /> : activePage === 'alerts' ? <SafetyAlerts apiBase={API_BASE} /> : activePage === 'prevention' ? <PreventionAdvice apiBase={API_BASE} /> : <>
           {!results && !visionResults ? (
             <>
               {/* Input Mode Tabs */}

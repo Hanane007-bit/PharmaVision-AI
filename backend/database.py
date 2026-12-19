@@ -8,7 +8,7 @@ import unicodedata
 from pathlib import Path
 from typing import Generator
 
-from sqlalchemy import JSON, DateTime, Float, Integer, String, Text, create_engine, func, inspect, select, text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, func, inspect, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 
@@ -92,6 +92,98 @@ class Medication(Base):
         if include_id:
             result["id"] = self.id
         return result
+
+
+class User(Base):
+    """Application account. Medical data is deliberately kept in a separate profile."""
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    full_name: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class HealthProfile(Base):
+    """User-declared data, intended for future safety checks—not medical diagnosis."""
+    __tablename__ = "health_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
+    birth_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    biological_sex: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    height_cm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    allergies: Mapped[list] = mapped_column(JSON, default=list)
+    medical_history: Mapped[list] = mapped_column(JSON, default=list)
+    chronic_conditions: Mapped[list] = mapped_column(JSON, default=list)
+    current_treatments: Mapped[list] = mapped_column(JSON, default=list)
+    pregnancy_or_breastfeeding: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    kidney_impairment: Mapped[bool] = mapped_column(default=False)
+    liver_impairment: Mapped[bool] = mapped_column(default=False)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    def as_dict(self) -> dict:
+        return {
+            "birth_date": self.birth_date,
+            "biological_sex": self.biological_sex,
+            "weight_kg": self.weight_kg,
+            "height_cm": self.height_cm,
+            "allergies": self.allergies or [],
+            "medical_history": self.medical_history or [],
+            "chronic_conditions": self.chronic_conditions or [],
+            "current_treatments": self.current_treatments or [],
+            "pregnancy_or_breastfeeding": self.pregnancy_or_breastfeeding,
+            "kidney_impairment": self.kidney_impairment,
+            "liver_impairment": self.liver_impairment,
+        }
+
+
+class Prescription(Base):
+    """A user-imported prescription and its unverified extraction result."""
+    __tablename__ = "prescriptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    source_type: Mapped[str] = mapped_column(String(20), default="text")
+    source_text: Mapped[str] = mapped_column(Text)
+    extracted_items: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    def as_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "source_type": self.source_type,
+            "source_text": self.source_text,
+            "items": self.extracted_items or [],
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ActiveTreatment(Base):
+    """A confirmed user treatment; imported prescription items are not active by default."""
+    __tablename__ = "active_treatments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    prescription_id: Mapped[int | None] = mapped_column(ForeignKey("prescriptions.id", ondelete="SET NULL"), nullable=True)
+    name: Mapped[str] = mapped_column(String(255))
+    active_ingredient: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    dosage: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    frequency: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    end_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    def as_dict(self) -> dict:
+        return {field: getattr(self, field) for field in (
+            "id", "prescription_id", "name", "active_ingredient", "dosage", "frequency",
+            "start_date", "end_date", "notes", "status",
+        )}
 
 
 def get_db() -> Generator[Session, None, None]:

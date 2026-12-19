@@ -65,6 +65,118 @@ class MedicationResponse(MedicationBase):
     id: int
 
 
+class RegisterRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=5, max_length=254)
+    password: str = Field(..., min_length=8, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=254)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class UserResponse(BaseModel):
+    id: int
+    full_name: str
+    email: str
+
+
+class AuthResponse(BaseModel):
+    token: str
+    user: UserResponse
+
+
+class HealthProfilePayload(BaseModel):
+    birth_date: Optional[str] = Field(default=None, max_length=10)
+    biological_sex: Optional[str] = Field(default=None, max_length=20)
+    weight_kg: Optional[float] = Field(default=None, ge=1, le=500)
+    height_cm: Optional[float] = Field(default=None, ge=30, le=300)
+    allergies: List[str] = Field(default_factory=list, max_length=50)
+    medical_history: List[str] = Field(default_factory=list, max_length=50)
+    chronic_conditions: List[str] = Field(default_factory=list, max_length=50)
+    current_treatments: List[str] = Field(default_factory=list, max_length=100)
+    pregnancy_or_breastfeeding: Optional[str] = Field(default=None, max_length=30)
+    kidney_impairment: bool = False
+    liver_impairment: bool = False
+
+
+class PrescriptionAnalyzeRequest(BaseModel):
+    text: Optional[str] = Field(default=None, max_length=20_000)
+    image: Optional[str] = None
+
+
+class PrescriptionItem(BaseModel):
+    name: str
+    active_ingredient: Optional[str] = None
+    dosage: Optional[str] = None
+    frequency: Optional[str] = None
+    duration: Optional[str] = None
+    source_line: str
+    confidence: float = 0
+    verification_required: bool = True
+
+
+class PrescriptionResponse(BaseModel):
+    id: int
+    source_type: str
+    source_text: str
+    items: List[PrescriptionItem]
+    created_at: Optional[str] = None
+
+
+class ActiveTreatmentPayload(BaseModel):
+    name: str = Field(..., min_length=2, max_length=255)
+    active_ingredient: Optional[str] = Field(default=None, max_length=255)
+    dosage: Optional[str] = Field(default=None, max_length=120)
+    frequency: Optional[str] = Field(default=None, max_length=180)
+    start_date: Optional[str] = Field(default=None, max_length=10)
+    end_date: Optional[str] = Field(default=None, max_length=10)
+    notes: Optional[str] = Field(default=None, max_length=2_000)
+    prescription_id: Optional[int] = None
+
+
+class ActiveTreatmentResponse(ActiveTreatmentPayload):
+    id: int
+    status: str
+
+
+class TreatmentStatusPayload(BaseModel):
+    status: str = Field(..., pattern="^(active|stopped)$")
+
+
+class SafetyCheckRequest(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=255)
+    active_ingredient: Optional[str] = Field(default=None, max_length=255)
+
+
+class SafetyAlert(BaseModel):
+    category: str
+    severity: str
+    title: str
+    message: str
+    action: str
+    medications: List[str]
+
+
+class SafetyCheckResponse(BaseModel):
+    alerts: List[SafetyAlert]
+    checked_treatments: int
+    disclaimer: str
+
+
+class PreventionAdvice(BaseModel):
+    title: str
+    text: str
+    actions: List[str]
+    source_url: Optional[str] = None
+
+
+class PreventionResponse(BaseModel):
+    advice: List[PreventionAdvice]
+    disclaimer: str
+
+
 # Response Models - Nested structures
 class ProductInfo(BaseModel):
     """Product information."""

@@ -13,6 +13,7 @@ import time
 import logging
 import os
 from typing import Optional
+import re
 from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File, Query, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -40,8 +41,14 @@ from .models import (
     MedicationCreate,
     MedicationResponse,
     MedicationUpdate,
+    RegisterRequest, LoginRequest, UserResponse, AuthResponse, HealthProfilePayload,
+    PrescriptionAnalyzeRequest, PrescriptionResponse, ActiveTreatmentPayload,
+    ActiveTreatmentResponse, TreatmentStatusPayload,
+    SafetyCheckRequest, SafetyCheckResponse, PreventionResponse,
 )
-from database import Medication, get_db, make_product_key
+from database import Medication, User, HealthProfile, Prescription, ActiveTreatment, get_db, make_product_key
+from auth import create_token, hash_password, read_token, verify_password
+from safety_client import call_safety_service
 
 from nlp.preprocessing import preprocess_text
 from nlp.entity_extractor import extract_entities
@@ -55,6 +62,188 @@ from data.samples import get_samples_list, get_sample, get_all_samples
 
 
 router = APIRouter()
+
+
+def get_current_user(authorization: Optional[str] = Header(default=None), db: Session = Depends(get_db)) -> User:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    user_id = read_token(authorization.removeprefix("Bearer ").strip())
+    user = db.get(User, user_id) if user_id else None
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    return user
+
+
+def public_user(user: User) -> dict:
+    return {"id": user.id, "full_name": user.full_name, "email": user.email}
+
+
+@router.post("/auth/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+    email = payload.email.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(status_code=422, detail="Invalid email address")
+    if db.scalar(select(User).where(User.email == email)):
+        raise HTTPException(status_code=409, detail="An account already exists for this email")
+    user = User(full_name=payload.full_name.strip(), email=email, password_hash=hash_password(payload.password))
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return {"token": create_token(user.id), "user": public_user(user)}
+
+
+@router.post("/auth/login", response_model=AuthResponse)
+def login(payload: LoginRequest, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.email == payload.email.strip().lower()))
+    if not user or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    return {"token": create_token(user.id), "user": public_user(user)}
+
+
+@router.get("/auth/me", response_model=UserResponse)
+def me(user: User = Depends(get_current_user)):
+    return public_user(user)
+
+
+@router.get("/profile", response_model=HealthProfilePayload)
+def get_profile(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    profile = db.scalar(select(HealthProfile).where(HealthProfile.user_id == user.id))
+    return profile.as_dict() if profile else HealthProfilePayload().model_dump()
+
+
+@router.put("/profile", response_model=HealthProfilePayload)
+def save_profile(payload: HealthProfilePayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    profile = db.scalar(select(HealthProfile).where(HealthProfile.user_id == user.id))
+    values = payload.model_dump()
+    if profile is None:
+        profile = HealthProfile(user_id=user.id, **values)
+        db.add(profile)
+    else:
+        for field, value in values.items():
+            setattr(profile, field, value)
+    db.commit()
+    db.refresh(profile)
+    return profile.as_dict()
+
+
+@router.post("/prescriptions/analyze", response_model=PrescriptionResponse, status_code=status.HTTP_201_CREATED)
+async def import_prescription(payload: PrescriptionAnalyzeRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Read a typed or photographed prescription, retaining the original text for review."""
+    source_type = "text"
+    text = (payload.text or "").strip()
+    if payload.image:
+        from nlp.ocr_processor import process_image_base64, is_ocr_available
+        if not is_ocr_available():
+            raise HTTPException(status_code=503, detail="OCR indisponible. Configurez OCR_SPACE_API_KEY pour importer une image.")
+        ocr = process_image_base64(payload.image)
+        if not ocr.get("success"):
+            raise HTTPException(status_code=400, detail=f"Lecture de l’ordonnance impossible : {ocr.get('error', 'erreur OCR')}")
+        text = ocr.get("text", "").strip()
+        source_type = "image"
+    if len(text) < 3:
+        raise HTTPException(status_code=422, detail="Ajoutez le texte de l’ordonnance ou une image lisible.")
+    from nlp.prescription_parser import extract_prescription_items
+    items = extract_prescription_items(text)
+    prescription = Prescription(user_id=user.id, source_type=source_type, source_text=text, extracted_items=items)
+    db.add(prescription)
+    db.commit()
+    db.refresh(prescription)
+    return prescription.as_dict()
+
+
+@router.get("/prescriptions", response_model=list[PrescriptionResponse])
+def list_prescriptions(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    prescriptions = db.scalars(select(Prescription).where(Prescription.user_id == user.id).order_by(Prescription.created_at.desc())).all()
+    return [prescription.as_dict() for prescription in prescriptions]
+
+
+@router.delete("/prescriptions/{prescription_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_prescription(prescription_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    prescription = db.get(Prescription, prescription_id)
+    if not prescription or prescription.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Ordonnance introuvable")
+    db.delete(prescription)
+    db.commit()
+
+
+@router.get("/active-treatments", response_model=list[ActiveTreatmentResponse])
+def list_active_treatments(include_stopped: bool = False, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    query = select(ActiveTreatment).where(ActiveTreatment.user_id == user.id)
+    if not include_stopped:
+        query = query.where(ActiveTreatment.status == "active")
+    treatments = db.scalars(query.order_by(ActiveTreatment.created_at.desc())).all()
+    return [treatment.as_dict() for treatment in treatments]
+
+
+@router.post("/active-treatments", response_model=ActiveTreatmentResponse, status_code=status.HTTP_201_CREATED)
+def add_active_treatment(payload: ActiveTreatmentPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if payload.prescription_id:
+        prescription = db.get(Prescription, payload.prescription_id)
+        if not prescription or prescription.user_id != user.id:
+            raise HTTPException(status_code=404, detail="Ordonnance introuvable")
+    treatment = ActiveTreatment(user_id=user.id, status="active", **payload.model_dump())
+    db.add(treatment)
+    db.commit()
+    db.refresh(treatment)
+    return treatment.as_dict()
+
+
+@router.patch("/active-treatments/{treatment_id}", response_model=ActiveTreatmentResponse)
+def update_treatment_status(treatment_id: int, payload: TreatmentStatusPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    treatment = db.get(ActiveTreatment, treatment_id)
+    if not treatment or treatment.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Traitement introuvable")
+    treatment.status = payload.status
+    db.commit()
+    db.refresh(treatment)
+    return treatment.as_dict()
+
+
+@router.delete("/active-treatments/{treatment_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_active_treatment(treatment_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    treatment = db.get(ActiveTreatment, treatment_id)
+    if not treatment or treatment.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Traitement introuvable")
+    db.delete(treatment)
+    db.commit()
+
+
+@router.post("/safety/check", response_model=SafetyCheckResponse)
+def check_medication_safety(payload: SafetyCheckRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Return explainable safety signals for declared treatments; never a diagnosis."""
+    profile = db.scalar(select(HealthProfile).where(HealthProfile.user_id == user.id))
+    treatments = db.scalars(select(ActiveTreatment).where(
+        ActiveTreatment.user_id == user.id, ActiveTreatment.status == "active"
+    )).all()
+    treatment_data = [treatment.as_dict() for treatment in treatments]
+    candidate = payload.model_dump() if payload.name else None
+    safety_result = call_safety_service("/check", {
+        "profile": profile.as_dict() if profile else {},
+        "treatments": treatment_data,
+        "candidate": candidate,
+    })
+    return {
+        "alerts": safety_result.get("alerts", []),
+        "checked_treatments": len(treatment_data) + (1 if candidate else 0),
+        "disclaimer": "Alertes potentielles à vérifier avec un pharmacien ou un médecin. Ne commencez, n’arrêtez ou ne modifiez jamais un traitement sur cette seule base.",
+    }
+
+
+@router.get("/prevention/advice", response_model=PreventionResponse)
+def get_prevention_advice(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Provide prevention reminders, never disease prediction or treatment changes."""
+    profile = db.scalar(select(HealthProfile).where(HealthProfile.user_id == user.id))
+    treatments = db.scalars(select(ActiveTreatment).where(
+        ActiveTreatment.user_id == user.id, ActiveTreatment.status == "active"
+    )).all()
+    safety_result = call_safety_service("/prevention-advice", {
+        "profile": profile.as_dict() if profile else {},
+        "treatments": [item.as_dict() for item in treatments],
+    })
+    return {
+        "advice": safety_result.get("advice", []),
+        "disclaimer": "Ces conseils de prévention sont généraux et basés sur vos informations déclarées. Ils ne constituent ni un diagnostic, ni une recommandation médicale personnalisée.",
+    }
 
 
 def require_catalogue_admin(x_admin_key: Optional[str] = Header(default=None)):

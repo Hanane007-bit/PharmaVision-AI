@@ -60,6 +60,13 @@ DATABASE_URL=postgresql+psycopg://medcover:medcover@localhost:5432/medcover
 # Obligatoire pour ajouter, modifier ou supprimer un médicament dans le catalogue
 ADMIN_API_KEY=choisissez-une-cle-secrete-longue
 
+# Obligatoire en production : clé aléatoire longue qui signe les sessions utilisateur.
+# Exemple : openssl rand -hex 32
+AUTH_SECRET_KEY=choisissez-une-cle-aleatoire-longue
+
+# Adresse du microservice de sécurité (valeur locale par défaut)
+SAFETY_SERVICE_URL=http://localhost:8001
+
 # Services externes
 OCR_SPACE_API_KEY=votre_cle_ocr_space
 GROQ_API_KEY=votre_cle_groq
@@ -101,6 +108,13 @@ GROQ_TEXT_MODEL=openai/gpt-oss-20b
 docker stop medcover-postgres
 ```
 
+`./start.sh` lance aussi le microservice de sécurité sur le port `8001`. Pour
+le lancer seul avec Docker (par exemple en test d’intégration), utilisez :
+
+```bash
+docker compose up -d safety-service
+```
+
 ## Utilisation
 
 ### Analyser du texte
@@ -128,6 +142,53 @@ Le catalogue est automatiquement initialisé depuis `backend/data/medications.js
 | POST / PUT / DELETE | `/api/medications` | Gestion sécurisée du catalogue |
 | GET | `/api/samples` | Textes d’exemple |
 | GET | `/api/health` | État de l’API |
+
+### Comptes et dossier de santé
+
+L’interface **Mon dossier** permet de créer un compte puis d’enregistrer les
+informations de santé déclarées par l’utilisateur (allergies, antécédents,
+maladies chroniques, traitements, poids, etc.). Les mots de passe sont stockés
+sous forme de hachage PBKDF2 ; les routes du profil demandent une session
+utilisateur. Ces données serviront uniquement aux futures alertes de sécurité
+et ne constituent pas un diagnostic médical.
+
+### Ordonnances
+
+Dans **Ordonnances**, un utilisateur connecté peut coller le texte d’une
+ordonnance ou importer une image JPG, PNG ou WEBP. Si OCR.space est configuré,
+l’image est transcrite puis les médicaments et posologies candidates sont
+extraits et sauvegardés dans son dossier. La lecture est volontairement marquée
+« à vérifier » : elle ne remplace jamais l’ordonnance originale ni la
+validation d’un pharmacien. L’import de PDF n’est pas encore pris en charge.
+
+### Traitements actifs
+
+L’onglet **Traitements** est la liste de médicaments actuellement pris par
+l’utilisateur. Un traitement peut être saisi manuellement ou prérempli depuis
+une ordonnance importée, puis doit être confirmé par l’utilisateur. Il peut
+être arrêté ou supprimé à tout moment. Les ordonnances importées ne sont jamais
+ajoutées automatiquement à cette liste.
+
+### Alertes de sécurité
+
+L’onglet **Alertes** vérifie les allergies déclarées, les doublons de substance
+active, les noms de médicaments proches et une base initiale très limitée de
+règles d’interaction. Le résultat est un signal à faire vérifier, jamais une
+autorisation de prendre, d’arrêter ou de modifier un traitement. Avant une mise
+en production, la base d’interactions doit être remplacée par une source
+clinique maintenue et validée par un pharmacien.
+
+Le moteur est exposé séparément par le microservice `safety-service` sur le
+port `8001`. Il ne possède pas de données utilisateur : le backend principal
+lui transmet uniquement le profil et les traitements nécessaires au contrôle.
+
+### Conseils de prévention
+
+L’onglet **Prévention** propose des rappels généraux à partir du dossier
+déclaré : bon usage des médicaments, suivi du diabète ou de l’hypertension,
+vigilance rénale/hépatique, allergies et revue des traitements multiples. Il
+ne réalise aucune prédiction de maladie et n’est ni un diagnostic ni une
+recommandation médicale personnalisée.
 
 La liste complète, les paramètres et les exemples de requêtes sont disponibles sur http://localhost:8000/docs.
 
