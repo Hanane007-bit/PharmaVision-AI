@@ -2,7 +2,7 @@
 Pydantic Models for API Request/Response Validation
 """
 
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Literal
 from pydantic import BaseModel, Field
 
 
@@ -80,6 +80,7 @@ class UserResponse(BaseModel):
     id: int
     full_name: str
     email: str
+    role: Literal["user", "admin"]
 
 
 class AuthResponse(BaseModel):
@@ -87,13 +88,45 @@ class AuthResponse(BaseModel):
     user: UserResponse
 
 
+class AdminUserResponse(UserResponse):
+    is_active: bool
+    created_at: Optional[str] = None
+
+
+class AdminUserUpdate(BaseModel):
+    role: Optional[Literal["user", "admin"]] = None
+    is_active: Optional[bool] = None
+
+
+class AdminPasswordReset(BaseModel):
+    password: str = Field(..., min_length=8, max_length=128)
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class ReminderPayload(BaseModel):
+    medication_name: str = Field(..., min_length=2, max_length=255)
+    treatment_id: Optional[int] = None
+    time_of_day: str = Field(..., pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    days: List[int] = Field(default_factory=lambda: list(range(7)), max_length=7)
+    enabled: bool = True
+
+
+class ReminderResponse(ReminderPayload):
+    id: int
+
+
 class HealthProfilePayload(BaseModel):
     birth_date: Optional[str] = Field(default=None, max_length=10)
-    biological_sex: Optional[str] = Field(default=None, max_length=20)
+    biological_sex: Optional[Literal["female", "male"]] = None
     weight_kg: Optional[float] = Field(default=None, ge=1, le=500)
     height_cm: Optional[float] = Field(default=None, ge=30, le=300)
     allergies: List[str] = Field(default_factory=list, max_length=50)
     medical_history: List[str] = Field(default_factory=list, max_length=50)
+    family_history: List[str] = Field(default_factory=list, max_length=50)
     chronic_conditions: List[str] = Field(default_factory=list, max_length=50)
     current_treatments: List[str] = Field(default_factory=list, max_length=100)
     pregnancy_or_breastfeeding: Optional[str] = Field(default=None, max_length=30)
@@ -189,9 +222,10 @@ class RiskPredictionRequest(BaseModel):
 
 
 class RiskPredictionResponse(BaseModel):
-    risk_level: str
+    priority_level: Literal["routine", "review", "priority"]
     confidence: float
     model_version: str
+    factors: List[str]
     disclaimer: str
 
 

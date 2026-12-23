@@ -72,15 +72,16 @@ python -m ml.flow
 PYTHONPATH=. pytest tests/test_ml_schema.py
 ```
 
-Après l'entraînement, l'API expose `POST /api/predict-risk`. Elle renvoie un
-score indicatif et un avertissement explicite : elle ne doit jamais guider une
-décision thérapeutique.
+Après l'entraînement, l'API expose `POST /api/predict-risk` aux administrateurs.
+Elle priorise de façon pédagogique des alertes à faire vérifier, avec les facteurs
+pris en compte. Elle ne prédit pas de maladie et ne doit jamais guider une décision
+thérapeutique.
 
 Le dataset d'exemple est dans `backend/ml/data/medication_risk.csv`. DVC décrit
 la reproductibilité de l'entraînement dans `dvc.yaml` : `dvc repro` relance la
 production de l'artefact. Les artefacts générés ne sont pas versionnés par Git.
 Par défaut MLflow utilise une base SQLite locale ; définissez
-`MLFLOW_TRACKING_URI=http://localhost:5000` pour enregistrer les expériences
+`MLFLOW_TRACKING_URI=http://localhost:5001` pour enregistrer les expériences
 dans le serveur MLflow Docker.
 
 Pour suivre les expériences, les métriques et l'API locale :
@@ -89,7 +90,7 @@ Pour suivre les expériences, les métriques et l'API locale :
 docker compose up -d mlflow prometheus grafana
 ```
 
-- MLflow : http://localhost:5000
+- MLflow : http://localhost:5001
 - Prometheus : http://localhost:9090
 - Grafana : http://localhost:3000 (identifiants par défaut : `admin` / `admin`)
 - Métriques FastAPI : http://localhost:8000/metrics
@@ -113,9 +114,6 @@ Créez ensuite le fichier `backend/.env` :
 ```env
 # Base de données
 DATABASE_URL=postgresql+psycopg://medcover:medcover@localhost:5433/medcover
-
-# Obligatoire pour ajouter, modifier ou supprimer un médicament dans le catalogue
-ADMIN_API_KEY=choisissez-une-cle-secrete-longue
 
 # Obligatoire en production : clé aléatoire longue qui signe les sessions utilisateur.
 # Exemple : openssl rand -hex 32
@@ -184,7 +182,13 @@ Choisissez le mode caméra, autorisez l’accès à la caméra puis prenez une p
 
 ### Gérer le catalogue
 
-Le catalogue est automatiquement initialisé depuis `backend/data/medications.json` lorsque la table PostgreSQL est vide. L’interface permet de rechercher les médicaments. Les opérations d’ajout, modification et suppression demandent la clé `ADMIN_API_KEY` dans l’en-tête `X-Admin-Key`.
+Le catalogue est automatiquement initialisé depuis `backend/data/medications.json` lorsque la table PostgreSQL est vide. L’interface permet de rechercher les médicaments. Les opérations d’ajout, modification et suppression demandent un compte ayant le rôle `admin`.
+
+Après avoir créé le premier compte, un opérateur de confiance peut le promouvoir avec :
+
+```bash
+backend/venv/bin/python backend/scripts/promote_admin.py admin@exemple.ma
+```
 
 ## API principale
 
@@ -194,7 +198,7 @@ Le catalogue est automatiquement initialisé depuis `backend/data/medications.js
 | POST | `/api/analyze/file` | Analyse d’un fichier image |
 | POST | `/api/ocr` | Extraction OCR depuis une image |
 | POST | `/api/recognize` | Reconnaissance d’un médicament depuis une image |
-| POST | `/api/predict-risk` | Démonstration de prédiction ML, non clinique et pédagogique |
+| POST | `/api/predict-risk` | Priorisation pédagogique d’alertes à vérifier — administrateur |
 | POST | `/api/match-image` | Recherche par image de référence |
 | GET | `/api/medications` | Liste et recherche dans le catalogue |
 | POST / PUT / DELETE | `/api/medications` | Gestion sécurisée du catalogue |

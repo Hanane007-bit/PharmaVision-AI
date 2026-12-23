@@ -9,13 +9,17 @@ Endpoints:
 - GET /health - Health check
 """
 
+import csv
+import io
+import json
 import time
+from datetime import date
 import logging
 import os
 from typing import Optional
 import re
 from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File, Query, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -42,12 +46,13 @@ from .models import (
     MedicationResponse,
     MedicationUpdate,
     RegisterRequest, LoginRequest, UserResponse, AuthResponse, HealthProfilePayload,
+    AdminUserResponse, AdminUserUpdate, AdminPasswordReset, PasswordChangeRequest, ReminderPayload, ReminderResponse,
     PrescriptionAnalyzeRequest, PrescriptionResponse, ActiveTreatmentPayload,
     ActiveTreatmentResponse, TreatmentStatusPayload,
     SafetyCheckRequest, SafetyCheckResponse, PreventionResponse,
     RiskPredictionRequest, RiskPredictionResponse,
 )
-from database import Medication, User, HealthProfile, Prescription, ActiveTreatment, get_db, make_product_key
+from database import AnalysisEvent, AuditLog, Medication, MedicationReminder, User, HealthProfile, Prescription, ActiveTreatment, get_db, make_product_key
 from auth import create_token, hash_password, read_token, verify_password
 from safety_client import call_safety_service
 
@@ -60,24 +65,11 @@ from nlp.llm_analyzer import analyze_with_llm
 from nlp.output_formatter import format_output
 from nlp.medical_matcher import get_closest_match
 from data.samples import get_samples_list, get_sample, get_all_samples
-from ml.predictor import ModelUnavailableError, predict_risk
+from ml.predictor import ModelUnavailableError, load_model, predict_risk
+from ml.schema import FEATURE_COLUMNS
 
 
 router = APIRouter()
-
-
-@router.post("/predict-risk", response_model=RiskPredictionResponse)
-def predict_medication_risk(payload: RiskPredictionRequest):
-    """Educational baseline only; it is never medical advice or a prescription decision."""
-    try:
-        result = predict_risk(payload.model_dump())
-    except ModelUnavailableError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return RiskPredictionResponse(
-        **result,
-        disclaimer=("Prototype pédagogique : ce score ne constitue pas un avis médical. "
-                    "Toute alerte doit être vérifiée par un pharmacien ou un médecin."),
-    )
 
 
 def get_current_user(authorization: Optional[str] = Header(default=None), db: Session = Depends(get_db)) -> User:
@@ -85,13 +77,74 @@ def get_current_user(authorization: Optional[str] = Header(default=None), db: Se
         raise HTTPException(status_code=401, detail="Authentication required")
     user_id = read_token(authorization.removeprefix("Bearer ").strip())
     user = db.get(User, user_id) if user_id else None
-    if not user:
+    if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="Invalid or expired session")
     return user
 
 
+def get_optional_user(authorization: Optional[str] = Header(default=None), db: Session = Depends(get_db)) -> User | None:
+    """Associate public analyses with a signed-in account when a valid token is present."""
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    user_id = read_token(authorization.removeprefix("Bearer ").strip())
+    user = db.get(User, user_id) if user_id else None
+    return user if user and user.is_active else None
+
+
 def public_user(user: User) -> dict:
-    return {"id": user.id, "full_name": user.full_name, "email": user.email}
+    return {"id": user.id, "full_name": user.full_name, "email": user.email, "role": user.role}
+
+
+def admin_user(user: User) -> dict:
+    return {
+        **public_user(user), "is_active": user.is_active,
+        "created_at": user.created_at.isoformat() if user.created_at else None,
+    }
+
+
+def require_catalogue_admin(user: User = Depends(get_current_user)) -> User:
+    """Allow administration actions only to authenticated administrator accounts."""
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Administrator role required")
+    return user
+
+
+def log_admin_action(db: Session, admin: User, action: str, target: str | None = None, details: str | None = None) -> None:
+    db.add(AuditLog(admin_id=admin.id, action=action, target=target, details=details))
+
+
+@router.get("/admin/ml-model")
+def admin_ml_model(_: User = Depends(require_catalogue_admin)):
+    """Expose model status and limits to administrators, never clinical claims."""
+    try:
+        bundle = load_model()
+        return {"available": True, "version": bundle.get("model_version"), "features": FEATURE_COLUMNS, "status": "pédagogique"}
+    except ModelUnavailableError:
+        return {"available": False, "version": None, "features": [], "status": "non entraîné"}
+
+
+@router.post("/predict-risk", response_model=RiskPredictionResponse)
+def prioritize_medication_alerts(payload: RiskPredictionRequest, _: User = Depends(require_catalogue_admin)):
+    """Educational triage of alert-review priority, not medical risk prediction."""
+    values = payload.model_dump()
+    try:
+        result = predict_risk(values)
+    except ModelUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    priority = {"low": "routine", "medium": "review", "high": "priority"}.get(result["risk_level"], "review")
+    factors = []
+    if values["high_risk_interaction_count"]: factors.append("Interactions médicamenteuses signalées")
+    if values["allergies_count"]: factors.append("Allergies déclarées")
+    if values["medication_count"] >= 5: factors.append("Polymédication (5 médicaments ou plus)")
+    if values["chronic_conditions_count"] >= 2: factors.append("Plusieurs maladies chroniques déclarées")
+    if values["kidney_impairment"]: factors.append("Atteinte rénale déclarée")
+    if values["liver_impairment"]: factors.append("Atteinte hépatique déclarée")
+    return RiskPredictionResponse(
+        priority_level=priority, confidence=result["confidence"], model_version=result["model_version"],
+        factors=factors or ["Aucun facteur de vigilance déclaré dans cette démonstration"],
+        disclaimer=("Démonstration MLOps sur données synthétiques : cette priorisation ne prédit pas une maladie "
+                    "et ne remplace ni un pharmacien ni un médecin. Toute alerte doit être revue par un professionnel."),
+    )
 
 
 @router.post("/auth/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
@@ -101,7 +154,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=422, detail="Invalid email address")
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(status_code=409, detail="An account already exists for this email")
-    user = User(full_name=payload.full_name.strip(), email=email, password_hash=hash_password(payload.password))
+    user = User(full_name=payload.full_name.strip(), email=email, password_hash=hash_password(payload.password), role="user")
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -111,7 +164,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
 @router.post("/auth/login", response_model=AuthResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == payload.email.strip().lower()))
-    if not user or not verify_password(payload.password, user.password_hash):
+    if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
     return {"token": create_token(user.id), "user": public_user(user)}
 
@@ -119,6 +172,167 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 @router.get("/auth/me", response_model=UserResponse)
 def me(user: User = Depends(get_current_user)):
     return public_user(user)
+
+
+@router.get("/admin/dashboard")
+def admin_dashboard(_: User = Depends(require_catalogue_admin), db: Session = Depends(get_db)):
+    """Aggregated, non-sensitive operational data for the administration screen."""
+    return {
+        "users": db.scalar(select(func.count()).select_from(User)) or 0,
+        "active_users": db.scalar(select(func.count()).select_from(User).where(User.is_active.is_(True))) or 0,
+        "medications": db.scalar(select(func.count()).select_from(Medication)) or 0,
+        "prescriptions": db.scalar(select(func.count()).select_from(Prescription)) or 0,
+        "analyses": db.scalar(select(func.count()).select_from(AnalysisEvent)) or 0,
+    }
+
+
+@router.get("/admin/users")
+def admin_list_users(
+    search: Optional[str] = Query(default=None, max_length=120), offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=10, ge=1, le=100), _: User = Depends(require_catalogue_admin), db: Session = Depends(get_db),
+):
+    query = select(User)
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        query = query.where(or_(User.full_name.ilike(pattern), User.email.ilike(pattern)))
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    users = db.scalars(query.order_by(User.created_at.desc(), User.id.desc()).limit(limit).offset(offset)).all()
+    return {"items": [admin_user(user) for user in users], "total": total}
+
+
+@router.patch("/admin/users/{user_id}", response_model=AdminUserResponse)
+def admin_update_user(
+    user_id: int, payload: AdminUserUpdate, admin: User = Depends(require_catalogue_admin), db: Session = Depends(get_db)
+):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    values = payload.model_dump(exclude_none=True)
+    if not values:
+        raise HTTPException(status_code=422, detail="No change requested")
+    if user.id == admin.id and (values.get("role") != "admin" or values.get("is_active") is False):
+        raise HTTPException(status_code=400, detail="You cannot remove your own administrator access")
+    for field, value in values.items():
+        setattr(user, field, value)
+    log_admin_action(db, admin, "mise à jour utilisateur", user.email, ", ".join(values))
+    db.commit()
+    db.refresh(user)
+    return admin_user(user)
+
+
+@router.post("/admin/users/{user_id}/reset-password", status_code=status.HTTP_204_NO_CONTENT)
+def admin_reset_password(
+    user_id: int, payload: AdminPasswordReset, admin: User = Depends(require_catalogue_admin), db: Session = Depends(get_db)
+):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.password_hash = hash_password(payload.password)
+    log_admin_action(db, admin, "réinitialisation du mot de passe", user.email)
+    db.commit()
+
+
+@router.delete("/admin/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def admin_delete_user(user_id: int, admin: User = Depends(require_catalogue_admin), db: Session = Depends(get_db)):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.id == admin.id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account")
+    email = user.email
+    log_admin_action(db, admin, "suppression utilisateur", email)
+    db.delete(user)
+    db.commit()
+
+
+@router.get("/admin/activity")
+def admin_activity(_: User = Depends(require_catalogue_admin), db: Session = Depends(get_db)):
+    events = db.scalars(select(AnalysisEvent).order_by(AnalysisEvent.created_at.desc()).limit(30)).all()
+    analyses = [{
+        "id": event.id, "type": "Analyse", "source": event.source_type,
+        "recognized": event.recognized,
+        "created_at": event.created_at.isoformat() if event.created_at else None,
+    } for event in events]
+    audits = db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(30)).all()
+    actions = [{
+        "id": f"audit-{event.id}", "type": event.action, "source": event.target or "Administration",
+        "recognized": None, "details": event.details,
+        "created_at": event.created_at.isoformat() if event.created_at else None,
+    } for event in audits]
+    return sorted(analyses + actions, key=lambda item: item["created_at"] or "", reverse=True)[:30]
+
+
+@router.get("/admin/system-status")
+def admin_system_status(_: User = Depends(require_catalogue_admin), db: Session = Depends(get_db)):
+    database_ok = True
+    try:
+        db.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        database_ok = False
+    return {
+        "database": database_ok,
+        "ocr_configured": bool(os.getenv("OCR_SPACE_API_KEY")),
+        "ai_configured": bool(os.getenv("GROQ_API_KEY")),
+        "environment": os.getenv("APP_ENV", "development"),
+    }
+
+
+@router.get("/my-analyses")
+def my_analyses(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    events = db.scalars(select(AnalysisEvent).where(AnalysisEvent.user_id == user.id).order_by(AnalysisEvent.created_at.desc()).limit(50)).all()
+    return [{
+        "id": event.id, "source": event.source_type, "recognized": event.recognized,
+        "created_at": event.created_at.isoformat() if event.created_at else None,
+    } for event in events]
+
+
+@router.post("/account/change-password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(payload: PasswordChangeRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Mot de passe actuel incorrect")
+    user.password_hash = hash_password(payload.new_password)
+    db.commit()
+
+
+@router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)
+def delete_own_account(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    db.delete(user)
+    db.commit()
+
+
+@router.get("/reminders", response_model=list[ReminderResponse])
+def list_reminders(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    reminders = db.scalars(select(MedicationReminder).where(MedicationReminder.user_id == user.id).order_by(MedicationReminder.time_of_day)).all()
+    return [{"id": item.id, "medication_name": item.medication_name, "treatment_id": item.treatment_id, "time_of_day": item.time_of_day, "days": item.days or [], "enabled": item.enabled} for item in reminders]
+
+
+@router.post("/reminders", response_model=ReminderResponse, status_code=status.HTTP_201_CREATED)
+def create_reminder(payload: ReminderPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if payload.treatment_id:
+        treatment = db.get(ActiveTreatment, payload.treatment_id)
+        if not treatment or treatment.user_id != user.id:
+            raise HTTPException(status_code=404, detail="Traitement introuvable")
+    reminder = MedicationReminder(user_id=user.id, **payload.model_dump())
+    db.add(reminder); db.commit(); db.refresh(reminder)
+    return {"id": reminder.id, "medication_name": reminder.medication_name, "treatment_id": reminder.treatment_id, "time_of_day": reminder.time_of_day, "days": reminder.days or [], "enabled": reminder.enabled}
+
+
+@router.patch("/reminders/{reminder_id}", response_model=ReminderResponse)
+def update_reminder(reminder_id: int, payload: ReminderPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    reminder = db.get(MedicationReminder, reminder_id)
+    if not reminder or reminder.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Rappel introuvable")
+    for field, value in payload.model_dump().items(): setattr(reminder, field, value)
+    db.commit(); db.refresh(reminder)
+    return {"id": reminder.id, "medication_name": reminder.medication_name, "treatment_id": reminder.treatment_id, "time_of_day": reminder.time_of_day, "days": reminder.days or [], "enabled": reminder.enabled}
+
+
+@router.delete("/reminders/{reminder_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_reminder(reminder_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    reminder = db.get(MedicationReminder, reminder_id)
+    if not reminder or reminder.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Rappel introuvable")
+    db.delete(reminder); db.commit()
 
 
 @router.get("/profile", response_model=HealthProfilePayload)
@@ -262,13 +476,69 @@ def get_prevention_advice(user: User = Depends(get_current_user), db: Session = 
     }
 
 
-def require_catalogue_admin(x_admin_key: Optional[str] = Header(default=None)):
-    """Protect catalogue writes; never expose an unauthenticated delete endpoint."""
-    configured_key = os.getenv("ADMIN_API_KEY")
-    if not configured_key:
-        raise HTTPException(status_code=503, detail="Catalogue write access is not configured")
-    if x_admin_key != configured_key:
-        raise HTTPException(status_code=401, detail="Invalid administrator key")
+@router.get("/prevention/personalized")
+def personalized_prevention(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Return non-diagnostic prevention discussion points from declared profile data."""
+    profile = db.scalar(select(HealthProfile).where(HealthProfile.user_id == user.id))
+    if not profile:
+        return {"age": None, "points": [], "profile_complete": False, "disclaimer": "Complétez votre dossier pour obtenir des repères de prévention généraux."}
+    age = None
+    try:
+        born = date.fromisoformat(profile.birth_date) if profile.birth_date else None
+        if born:
+            today = date.today()
+            age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+    except ValueError:
+        pass
+    family = " ".join(profile.family_history or []).lower()
+    chronic = " ".join(profile.chronic_conditions or []).lower()
+    points = []
+    categories = [
+        (("diab",), "Antécédent de diabète déclaré", "Parlez à un professionnel d’un suivi préventif adapté et des habitudes favorables à la santé."),
+        (("hypertension", "cardiaque", "cardio", "infarctus", "avc"), "Antécédent cardiovasculaire déclaré", "Discutez d’un bilan préventif adapté avec un professionnel de santé."),
+        (("cancer", "tumeur"), "Antécédent de cancer déclaré", "Un professionnel peut préciser si un suivi ou un conseil génétique est pertinent selon votre histoire familiale."),
+        (("asthme", "respiratoire", "poumon"), "Antécédent respiratoire déclaré", "Discutez des mesures de prévention et des symptômes qui doivent motiver une consultation."),
+    ]
+    for keywords, title, action in categories:
+        if any(keyword in family or keyword in chronic for keyword in keywords):
+            points.append({"title": title, "action": action})
+    if age is not None and age >= 40:
+        points.append({"title": "Suivi préventif à revoir régulièrement", "action": "Votre âge est une occasion de faire le point avec un professionnel sur les examens préventifs adaptés à votre situation."})
+    if profile.biological_sex:
+        points.append({"title": "Prévention adaptée à votre situation", "action": "Le sexe biologique, l’âge et les antécédents peuvent influencer les sujets de prévention à discuter avec un professionnel."})
+    return {
+        "age": age, "points": points, "profile_complete": bool(profile.birth_date or profile.family_history or profile.chronic_conditions),
+        "disclaimer": "Ces repères sont informatifs : ils ne prédisent ni ne diagnostiquent une maladie. Seul un professionnel de santé peut évaluer votre situation et recommander un dépistage.",
+    }
+
+
+@router.get("/safety/personalized-summary")
+def personalized_safety_summary(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Patient-facing safety message without exposing ML scores or clinical predictions."""
+    profile = db.scalar(select(HealthProfile).where(HealthProfile.user_id == user.id))
+    treatments = db.scalars(select(ActiveTreatment).where(
+        ActiveTreatment.user_id == user.id, ActiveTreatment.status == "active"
+    )).all()
+    factors = []
+    if len(treatments) >= 5:
+        factors.append("plusieurs traitements actifs")
+    if profile and profile.allergies:
+        factors.append("allergies déclarées")
+    if profile and profile.kidney_impairment:
+        factors.append("problème rénal déclaré")
+    if profile and profile.liver_impairment:
+        factors.append("problème hépatique déclaré")
+    if profile and len(profile.chronic_conditions or []) >= 2:
+        factors.append("plusieurs maladies chroniques déclarées")
+    return {
+        "review_recommended": bool(factors),
+        "factors": factors,
+        "message": (
+            "Certains éléments de votre dossier méritent une vérification avec un pharmacien avant tout changement de traitement."
+            if factors else "Aucun élément de vigilance supplémentaire n’a été repéré à partir des informations déclarées."
+        ),
+        "disclaimer": "Ce repère ne constitue pas un diagnostic et ne remplace pas l’analyse d’un professionnel de santé.",
+    }
 
 
 @router.get("/medications", response_model=list[MedicationResponse])
@@ -277,6 +547,7 @@ def list_medications(
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    _: User = Depends(require_catalogue_admin),
 ):
     """List catalogue entries, optionally filtered by name, brand or active ingredient."""
     query = select(Medication).order_by(Medication.name).limit(limit).offset(offset)
@@ -291,7 +562,7 @@ def list_medications(
 
 
 @router.get("/medications/{medication_id}", response_model=MedicationResponse)
-def get_medication(medication_id: int, db: Session = Depends(get_db)):
+def get_medication(medication_id: int, db: Session = Depends(get_db), _: User = Depends(require_catalogue_admin)):
     medication = db.get(Medication, medication_id)
     if not medication:
         raise HTTPException(status_code=404, detail="Medication not found")
@@ -302,7 +573,7 @@ def get_medication(medication_id: int, db: Session = Depends(get_db)):
 def create_medication(
     payload: MedicationCreate,
     db: Session = Depends(get_db),
-    _: None = Depends(require_catalogue_admin),
+    admin: User = Depends(require_catalogue_admin),
 ):
     values = payload.model_dump()
     if not values.get("product_key"):
@@ -325,6 +596,8 @@ def create_medication(
             detail="La base de données est indisponible ou en lecture seule. Redémarrez Docker Desktop puis réessayez.",
         )
     db.refresh(medication)
+    log_admin_action(db, admin, "ajout médicament", medication.name)
+    db.commit()
     return medication.as_dict(include_id=True)
 
 
@@ -333,7 +606,7 @@ def update_medication(
     medication_id: int,
     payload: MedicationUpdate,
     db: Session = Depends(get_db),
-    _: None = Depends(require_catalogue_admin),
+    admin: User = Depends(require_catalogue_admin),
 ):
     medication = db.get(Medication, medication_id)
     if not medication:
@@ -353,6 +626,8 @@ def update_medication(
             detail="La base de données est indisponible ou en lecture seule. Redémarrez Docker Desktop puis réessayez.",
         )
     db.refresh(medication)
+    log_admin_action(db, admin, "modification médicament", medication.name)
+    db.commit()
     return medication.as_dict(include_id=True)
 
 
@@ -360,12 +635,14 @@ def update_medication(
 def delete_medication(
     medication_id: int,
     db: Session = Depends(get_db),
-    _: None = Depends(require_catalogue_admin),
+    admin: User = Depends(require_catalogue_admin),
 ):
     medication = db.get(Medication, medication_id)
     if not medication:
         raise HTTPException(status_code=404, detail="Medication not found")
+    name = medication.name
     db.delete(medication)
+    log_admin_action(db, admin, "suppression médicament", name)
     try:
         db.commit()
     except SQLAlchemyError:
@@ -377,8 +654,59 @@ def delete_medication(
         )
 
 
+@router.post("/admin/medications/import")
+async def import_medications(
+    file: UploadFile = File(...), admin: User = Depends(require_catalogue_admin), db: Session = Depends(get_db)
+):
+    """Import a JSON, CSV or XLSX catalogue. Invalid rows are reported, not written."""
+    filename = (file.filename or "").lower()
+    content = await file.read()
+    try:
+        if filename.endswith(".json"):
+            rows = json.loads(content.decode("utf-8"))
+            if isinstance(rows, dict):
+                rows = rows.get("medications", rows.get("items", []))
+        elif filename.endswith(".csv"):
+            rows = list(csv.DictReader(io.StringIO(content.decode("utf-8-sig"))))
+        elif filename.endswith(".xlsx"):
+            import pandas as pd
+            rows = pd.read_excel(io.BytesIO(content)).fillna("").to_dict(orient="records")
+        else:
+            raise HTTPException(status_code=422, detail="Formats acceptés : JSON, CSV ou XLSX")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Fichier illisible : {exc}") from exc
+    if not isinstance(rows, list) or not rows:
+        raise HTTPException(status_code=422, detail="Le fichier ne contient aucun médicament")
+
+    medications = []
+    for index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            raise HTTPException(status_code=422, detail=f"Ligne {index} invalide")
+        raw = {key: value for key, value in row.items() if key in MedicationCreate.model_fields and value not in (None, "")}
+        if isinstance(raw.get("keywords"), str):
+            raw["keywords"] = [value.strip() for value in raw["keywords"].split(",") if value.strip()]
+        try:
+            values = MedicationCreate(**raw).model_dump()
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Ligne {index} invalide : {exc}") from exc
+        values["product_key"] = values.get("product_key") or make_product_key(
+            values["name"], values.get("dosage"), values.get("form"), values.get("presentation"), values.get("active_ingredient")
+        )
+        medications.append(Medication(**values))
+    try:
+        db.add_all(medications)
+        log_admin_action(db, admin, "import catalogue", file.filename, f"{len(medications)} médicament(s)")
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Une fiche existe déjà (clé produit dupliquée)") from exc
+    return {"imported": len(medications)}
+
+
 @router.post("/analyze", response_model=AnalyzeResponse)
-async def analyze_text(request: AnalyzeRequest):
+async def analyze_text(request: AnalyzeRequest, db: Session = Depends(get_db), user: User | None = Depends(get_optional_user)):
     """
     Analyze medical packaging text through the NLP pipeline.
     
@@ -465,6 +793,14 @@ async def analyze_text(request: AnalyzeRequest):
             safety_summary=result['safety_summary'],
             overall_confidence=result['overall_confidence'],
         )
+        # The dashboard only keeps operational metadata, never the analyzed text.
+        if isinstance(db, Session):
+            try:
+                db.add(AnalysisEvent(source_type="text", user_id=user.id if isinstance(user, User) else None, recognized=bool(response.product.name)))
+                db.commit()
+            except SQLAlchemyError:
+                db.rollback()
+                logger.warning("Unable to record analysis telemetry", exc_info=True)
         
         return response
         

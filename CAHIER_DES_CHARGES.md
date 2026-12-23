@@ -1,244 +1,255 @@
-# Cahier des charges — PharmaVision-AI
+# Cahier des charges fonctionnel et technique — PharmaVision-AI
 
-**Version :** 1.0  
-**Type de projet :** application web d’analyse d’emballages de médicaments  
-**Public visé :** patients, pharmaciens, étudiants et professionnels de santé, à titre d’aide à la lecture et à l’exploration d’informations.
+**Version :** 2.0 — périmètre observé dans le dépôt
 
-## 1. Contexte et problématique
+**Nature :** application web de lecture, d’organisation et de vigilance médicamenteuse
 
-Les informations présentes sur les boîtes et notices de médicaments sont parfois difficiles à lire, incomplètes après une photographie ou rédigées dans plusieurs langues. PharmaVision-AI a pour objectif de faciliter leur lecture par une application capable de recevoir du texte ou une image d’emballage, d’en extraire les informations utiles et de les présenter de manière structurée.
+**Langue principale :** français (sélecteur FR/EN/ar ; traduction partielle)
+**Principe de sécurité :** l’application est une aide informative. Elle ne réalise ni diagnostic, ni prescription, ni validation clinique. Toute décision de prise, arrêt ou modification de médicament doit être confirmée par un médecin ou un pharmacien.
 
-L’application ne constitue pas un dispositif de diagnostic ni un outil de prescription. Les résultats doivent être considérés comme une aide informative et ne remplacent jamais l’avis d’un médecin ou d’un pharmacien.
+## 1. Contexte et finalité
+
+Les informations d’une boîte, notice ou ordonnance peuvent être difficiles à lire, notamment après une photo. PharmaVision-AI doit aider l’utilisateur à les relire, identifier les éléments importants et centraliser les traitements qu’il déclare prendre.
+
+La solution couvre deux volets :
+
+- analyse d’un emballage par texte, photo ou caméra ;
+- espace personnel : profil de santé déclaratif, ordonnances importées, traitements actifs, signaux de vigilance et rappels généraux.
+
+Le produit cible les patients et leurs proches ; il peut servir à des fins pédagogiques. Il ne remplace pas un logiciel métier de pharmacie, une base clinique certifiée ou un avis professionnel.
 
 ## 2. Objectifs
 
 ### Objectif général
 
-Concevoir une plateforme web qui reconnaît et analyse les informations figurant sur un emballage pharmaceutique afin de restituer une synthèse claire : produit identifié, substance active, dosage, indications, consignes, avertissements et conditions de conservation.
+Transformer une information médicamenteuse peu lisible en une restitution structurée : médicament probable, substance active, dosage, indications, consignes, avertissements et conservation.
 
-### Objectifs spécifiques
+### Objectifs opérationnels
 
-- Permettre l’analyse d’un texte saisi ou collé par l’utilisateur.
-- Permettre la prise ou l’importation d’une image via la caméra.
-- Extraire le texte de l’image grâce à l’OCR.
-- Reconnaître un médicament même en présence de fautes d’OCR ou de frappe grâce au rapprochement flou (*fuzzy matching*).
-- Détecter les entités médicales et les sections significatives du texte.
-- Extraire et hiérarchiser les informations de posologie et de sécurité.
-- Administrer un catalogue de médicaments persistant dans une base PostgreSQL.
-- Fournir une expérience utilisateur responsive, compréhensible et en français.
+- Accepter du texte, un fichier texte, une image importée ou une capture caméra.
+- Extraire le texte des images, tolérer certaines erreurs d’OCR et retrouver une fiche catalogue approchante.
+- Distinguer une correspondance probable d’une identification certaine en affichant confiance et source.
+- Permettre au titulaire d’un compte de gérer profil, ordonnances et traitements confirmés.
+- Ne jamais activer automatiquement un médicament extrait d’une ordonnance.
+- Détecter des signaux simples : allergie déclarée, doublon de substance active, noms proches et interaction issue d’une base limitée.
+- Fournir un catalogue persistant, administrable et consultable.
+- Proposer un démonstrateur ML reproductible, sans usage clinique.
 
-## 3. Périmètre fonctionnel
+## 3. Acteurs et droits
 
-### 3.1 Analyse textuelle
+| Acteur | Droits et besoins |
+| --- | --- |
+| Visiteur | Crée un compte ou se connecte. La porte d’authentification actuelle bloque l’accès à l’espace applicatif sans session. |
+| Utilisateur connecté | Analyse, catalogue, dossier, ordonnances, traitements, alertes, prévention et risque ML. |
+| Administrateur catalogue | Crée, modifie ou supprime des fiches via un compte authentifié dont le rôle est `admin`. |
+| Professionnel de santé | Référence externe qui valide les résultats ambigus et les alertes ; aucun portail professionnel n’est implémenté. |
 
-L’utilisateur saisit ou colle le texte d’un emballage ou d’une notice. Le système :
+### Parcours nominal
 
-1. nettoie et normalise le texte ;
-2. détecte les langues et les éléments pertinents ;
-3. extrait les entités médicales ;
-4. identifie les sections (posologie, indications, contre-indications, conservation, etc.) ;
-5. analyse les instructions de dosage et les avertissements ;
-6. recherche le médicament le plus proche dans le catalogue ;
-7. renvoie un résultat structuré et lisible.
+1. L’utilisateur crée un compte (nom, e-mail, mot de passe ≥ 8 caractères) ou ouvre une session.
+2. Il choisit **Analyse**, saisit un texte ou capture/importe une image.
+3. L’interface montre l’avancement puis les informations extraites, entités, indicateurs NLP et alertes.
+4. Il renseigne son profil, importe éventuellement une ordonnance, puis confirme explicitement les éléments à placer dans ses traitements actifs.
+5. Il consulte les alertes et conseils de prévention, qui restent des signaux à valider.
 
-### 3.2 Analyse d’image et OCR
+## 4. Périmètre fonctionnel détaillé
 
-L’utilisateur peut capturer une image d’un emballage depuis la caméra. L’application transmet l’image à un service OCR, récupère le texte reconnu puis lance le même pipeline d’analyse que pour le mode texte.
+### 4.1 Compte et dossier de santé
 
-La caméra prévoit une logique d’auto-capture lorsqu’un produit est détecté. En cas d’échec OCR, l’interface doit afficher un message explicite et inviter l’utilisateur à améliorer la photo ou saisir le texte manuellement.
+- Inscription, connexion, contrôle de session et déconnexion.
+- Jeton stocké dans le navigateur sous `pharmavision_token`, valable 24 heures.
+- Profil : date de naissance, sexe biologique, poids, taille, allergies, antécédents, maladies chroniques, traitements déclarés, grossesse/allaitement, atteinte rénale et hépatique.
+- Les listes saisies par virgules sont persistées en listes structurées.
+- Ces données sont déclaratives et servent aux fonctions de vigilance de cette version.
 
-### 3.3 Reconnaissance visuelle
+### 4.2 Analyse textuelle d’emballage
 
-Le système propose une reconnaissance visuelle d’un produit à partir de son image. Cette fonction s’appuie sur un modèle vision hébergé, lorsque sa clé de service est configurée. La réponse affiche le produit reconnu, son niveau de confiance et les informations disponibles.
+- Saisie libre (minimum 10 caractères), compteur et import local d’un fichier `.txt`.
+- Textes d’exemple disponibles depuis l’API.
+- Pipeline : nettoyage/normalisation, détection de langues, extraction d’entités, classification de sections, analyse de posologie, détection d’avertissements, rapprochement flou catalogue et analyse sémantique LLM facultative.
+- Restitution conditionnelle : produit, substance active, dosage/forme, indications, instructions, avertissements hiérarchisés, conservation, résumé de sécurité, métadonnées et confiance.
+- Surlignage des entités et panneau d’indicateurs NLP.
 
-### 3.4 Restitution des résultats
+### 4.3 Photo, caméra, OCR et vision
 
-L’interface présente notamment :
+- Autorisation explicite de la caméra, démarrage/arrêt, prise de vue, aperçu et nouvelle capture.
+- Import d’image depuis l’appareil et optimisation locale avant transmission.
+- Mode OCR : OCR.space lit l’image puis lance le pipeline texte.
+- Mode vision : Groq Vision peut reconnaître un produit ; si ce chemin échoue, OCR + NLP sert de repli quand configuré.
+- Auto-scan fondé sur quantité/qualité du texte et termes médicaux détectés localement, tout en laissant à l’utilisateur la décision finale.
+- Erreur compréhensible en cas d’image insuffisante, clé absente ou service indisponible.
 
-- le médicament ou la correspondance la plus probable ;
-- le nom commercial, la substance active, le dosage et la forme ;
-- les indications ou finalités détectées ;
-- les instructions de prise ;
-- les avertissements avec leur niveau de gravité ;
-- les informations de stockage ;
-- les entités mises en évidence dans le texte ;
-- les étapes de traitement et l’état de l’analyse.
+### 4.4 Résultats
 
-Les niveaux de risque doivent être visibles et compréhensibles : critique, élevé, moyen et faible.
+- Présenter toute correspondance catalogue comme une probabilité.
+- Mettre en évidence les avertissements selon leur gravité (`critical`, `high`, `medium`, `low`).
+- Séparer les informations lues de l’image de celles enrichies par le catalogue.
+- En vision : produit, dosage, substance active, forme, quantité, consignes, avertissements, conservation, correspondance, source et confiance.
+- Action « Nouvelle analyse » qui réinitialise l’état local.
 
-### 3.5 Catalogue de médicaments
+### 4.5 Catalogue médicaments
 
-Une page « Catalogue » permet de consulter et rechercher les médicaments par nom, marque ou substance active. Les données initiales sont importées une seule fois depuis un fichier JSON au démarrage de la base vide.
+- Chargement PostgreSQL, recherche par nom, marque, substance active, catégorie et mots-clés ; filtres par substance, forme, dosage et catégorie.
+- Fiche : généralités, indications, posologie, contre-indications, effets indésirables, conservation, présentation, prix, statut et source selon disponibilité.
+- Comparaison de deux présentations d’une même substance active.
+- Création, modification et suppression protégées par clé administrateur.
+- Initialisation sur base vide depuis `backend/data/medications.json`. Import CLI JSON/CSV/XLSX avec `--dry-run`.
 
-Les opérations de création, modification et suppression sont réservées à un administrateur et nécessitent une clé envoyée dans l’en-tête HTTP `X-Admin-Key`.
+### 4.6 Ordonnances et traitements
 
-## 4. Exigences fonctionnelles
+- Import texte ou image JPG/PNG/WEBP ; PDF non pris en charge.
+- Extraction de candidats : nom, substance, dosage, fréquence, durée, ligne source, confiance, marquage « à vérifier ».
+- Historique personnel des ordonnances et suppression.
+- Création manuelle de traitement : nom obligatoire, substance, dosage, fréquence, dates et notes facultatives.
+- Préremplissage depuis une ordonnance possible, sans activation automatique.
+- Arrêt logique (`stopped`) ou suppression définitive par le propriétaire.
 
-| Référence | Exigence | Priorité |
-|---|---|---|
-| EF-01 | L’utilisateur peut analyser un texte libre relatif à un médicament. | Haute |
-| EF-02 | L’utilisateur peut utiliser la caméra pour fournir une image. | Haute |
-| EF-03 | Le système extrait le texte d’une image et lance l’analyse NLP. | Haute |
-| EF-04 | Le système reconnaît les noms de médicaments malgré des variations orthographiques courantes. | Haute |
-| EF-05 | Le système restitue les entités, sections, dosages, alertes et stockage sous forme structurée. | Haute |
-| EF-06 | Le système propose des textes d’exemple pour les démonstrations. | Moyenne |
-| EF-07 | Le système permet la consultation et la recherche du catalogue. | Haute |
-| EF-08 | Les écritures dans le catalogue sont protégées par une clé d’administration. | Haute |
-| EF-09 | L’utilisateur peut consulter la documentation interactive de l’API. | Moyenne |
-| EF-10 | L’interface informe clairement l’utilisateur en cas d’erreur réseau, OCR ou reconnaissance. | Haute |
+### 4.7 Alertes et prévention
 
-## 5. Exigences non fonctionnelles
+- Vérification des traitements actifs et d’un médicament candidat facultatif.
+- Règles disponibles : allergie/substance, doublon, noms ressemblants et interaction AINS + anticoagulant.
+- Chaque alerte présente catégorie, gravité, titre, explication, action conseillée et médicaments concernés.
+- Une absence d’alerte ne garantit jamais l’absence de risque.
+- Rappels généraux : bon usage, diabète, hypertension, rein/foie, allergies et polymédication (au moins 5 traitements), avec liens Assurance Maladie quand disponibles.
+- Le moteur de sécurité est un microservice sans données utilisateur persistées ; il reçoit le profil et les traitements nécessaires à une requête.
 
-### Performance et disponibilité
+### 4.8 Démonstrateur ML
 
-- L’interface doit rester réactive pendant les appels API et afficher une progression.
-- Les traitements dépendant de services externes (OCR et vision) doivent retourner une erreur gérée en cas d’indisponibilité.
-- L’API fournit un point de contrôle `GET /api/health`.
+- Saisie : âge, nombre de médicaments, allergies, maladies chroniques, interactions à haut risque, atteinte rénale/hépatique.
+- Retour : niveau `low`/`medium`/`high`, confiance et version du modèle.
+- Les données sont synthétiques et le résultat est explicitement non clinique.
 
-### Compatibilité et ergonomie
+## 5. Exigences fonctionnelles
 
-- Application utilisable depuis un navigateur moderne sur ordinateur et mobile.
-- Interface en français ; prise en charge attendue de textes français et arabes.
-- Utilisation de la caméra soumise à l’autorisation explicite du navigateur.
+| Réf. | Exigence | Priorité |
+| --- | --- | --- |
+| EF-01 | Un utilisateur connecté peut analyser un texte d’au moins 10 caractères. | Haute |
+| EF-02 | Le résultat expose, si détectables, produit, consignes, alertes, conservation, entités et métadonnées. | Haute |
+| EF-03 | Texte `.txt`, image et caméra sont pris en charge avec consentement navigateur. | Haute |
+| EF-04 | Une image passe par OCR puis NLP ; une image illisible ne bloque pas l’interface. | Haute |
+| EF-05 | Une correspondance approximative tolère des variations orthographiques. | Haute |
+| EF-06 | Le catalogue est recherché, filtré, comparable et protégé en écriture. | Haute |
+| EF-07 | Le compte peut enregistrer et restituer son dossier de santé. | Haute |
+| EF-08 | Une ordonnance est « à vérifier » et ne crée jamais seule un traitement actif. | Haute |
+| EF-09 | Seul le propriétaire gère ses ordonnances et traitements. | Haute |
+| EF-10 | Les alertes affichent leurs limites et demandent un avis professionnel. | Haute |
+| EF-11 | La prévention ne formule ni diagnostic ni recommandation personnalisée. | Haute |
+| EF-12 | Le risque ML affiche son caractère non clinique et échoue proprement sans modèle. | Moyenne |
+| EF-13 | L’API expose documentation et endpoints de santé. | Moyenne |
 
-### Sécurité et confidentialité
+## 6. Données et persistance
 
-- Les clés d’API et identifiants de base de données sont stockés dans un fichier `.env` non versionné.
-- Les origines autorisées par CORS sont configurables avec `CORS_ORIGINS`.
-- Les endpoints de modification du catalogue exigent `ADMIN_API_KEY`.
-- Les données d’image et de texte ne doivent pas être conservées inutilement.
-- L’application doit afficher une mention indiquant que les résultats ne remplacent pas un professionnel de santé.
+| Entité | Données principales | Accès |
+| --- | --- | --- |
+| `users` | nom, e-mail unique, hachage mot de passe, dates | propriétaire/API auth |
+| `health_profiles` | données de santé déclarées et listes | propriétaire uniquement |
+| `prescriptions` | texte source, origine, éléments extraits, date | propriétaire uniquement |
+| `active_treatments` | traitement, posologie, dates, notes, statut, ordonnance liée | propriétaire uniquement |
+| `medications` | identité produit, détails descriptifs, prix/statut/source | lecture API ; écriture par clé admin |
 
-> **Point de vigilance :** les secrets éventuellement présents dans un fichier d’exemple ou déjà exposés doivent être immédiatement révoqués puis remplacés par de nouvelles clés. Aucun secret réel ne doit être déposé dans Git.
+Les images ne sont pas modélisées comme fichiers persistants : elles sont transmises à l’analyse. Le texte des ordonnances et leurs extractions sont en revanche conservés et doivent être traités comme des données de santé.
 
-## 6. Architecture technique
+## 7. Architecture technique
 
 ```text
-Navigateur (React/Vite)
-        │ HTTP / JSON
-        ▼
-API FastAPI (Python)
-        ├── Pipeline NLP : nettoyage, entités, sections, dosage, alertes
-        ├── OCR : OCR.space
-        ├── Vision / analyse sémantique optionnelle : API compatible OpenAI/Groq
-        └── SQLAlchemy
-                │
-                ▼
-         PostgreSQL (catalogue médicaments)
+React / Vite (navigateur)
+  └── HTTP JSON (/api)
+           │
+           ▼
+FastAPI principal
+  ├── authentification, profils, ordonnances, traitements, catalogue
+  ├── NLP, OCR.space, Groq Vision/LLM, rapprochement flou
+  ├── SQLAlchemy ───────────────────────────────► PostgreSQL 16
+  ├── client HTTP ──────────────────────────────► FastAPI Safety (port 8001)
+  └── /metrics ─► Prometheus ─► Grafana
+
+MLOps : Pandera, scikit-learn, MLflow, DVC, Prefect, Evidently
 ```
 
-En développement, Vite redirige les requêtes `/api` vers `http://localhost:8000`. PostgreSQL est fourni dans un conteneur Docker sur le port `5432`.
+`VITE_API_BASE_URL` configure l’API frontend. En local, `start.sh` lance frontend, API et service de sécurité ; Docker Compose fournit PostgreSQL et, en option, MLflow, Prometheus, Grafana.
 
-## 7. Outils, technologies et rôles
+## 8. API principale
 
-| Domaine | Outil / technologie | Rôle dans le projet |
-|---|---|---|
-| Frontend | React 19 | Construction de l’interface interactive par composants. |
-| Build frontend | Vite 7 | Serveur de développement, compilation et proxy API. |
-| Qualité frontend | ESLint | Vérification statique du code JavaScript/JSX. |
-| Backend | Python 3.10+ | Langage des services d’analyse. |
-| API REST | FastAPI | Routes HTTP, validation, documentation Swagger/ReDoc. |
-| Serveur ASGI | Uvicorn | Exécution du backend FastAPI. |
-| Validation | Pydantic | Validation et sérialisation des requêtes/réponses. |
-| NLP | langdetect et modules Python internes | Détection de langue, nettoyage, extraction d’entités, classification et analyse de texte. |
-| OCR | OCR.space via `ocrspace` / `requests` | Extraction de texte depuis une image d’emballage. |
-| IA optionnelle | API compatible OpenAI, configurée pour Groq | Analyse sémantique et reconnaissance visuelle cloud. |
-| Base de données | PostgreSQL 16 | Stockage persistant du catalogue des médicaments. |
-| ORM | SQLAlchemy | Modèles, sessions, requêtes et initialisation du schéma. |
-| Pilote PostgreSQL | psycopg | Connexion Python à PostgreSQL. |
-| Conteneurisation | Docker Compose | Démarrage reproductible du service PostgreSQL. |
-| Configuration | python-dotenv | Chargement des variables d’environnement depuis `backend/.env`. |
-| Import/export | openpyxl | Support des données tabulaires Excel si utilisé par les scripts d’import. |
-| Gestion des dépendances | pip et npm | Installation des paquets Python et JavaScript. |
+| Méthode | Route | Accès | Rôle |
+| --- | --- | --- | --- |
+| POST | `/api/auth/register`, `/api/auth/login` | Public | Inscription/connexion |
+| GET | `/api/auth/me` | Bearer | Session courante |
+| GET/PUT | `/api/profile` | Bearer | Dossier |
+| POST/GET/DELETE | `/api/prescriptions/analyze`, `/api/prescriptions`, `/api/prescriptions/{id}` | Bearer | Ordonnances |
+| GET/POST/PATCH/DELETE | `/api/active-treatments` et `/{id}` | Bearer | Traitements |
+| POST | `/api/safety/check` | Bearer | Alertes |
+| GET | `/api/prevention/advice` | Bearer | Prévention |
+| POST | `/api/analyze`, `/api/analyze/file`, `/api/ocr`, `/api/recognize`, `/api/match-image` | Public API actuelle | Analyse |
+| GET/POST/PUT/DELETE | `/api/medications` et `/{id}` | Écriture : session `admin` | Catalogue |
+| POST | `/api/predict-risk` | Public | Démo ML |
+| GET | `/api/samples`, `/api/health` | Public | Aide/état |
 
-## 8. API à fournir
+Documentation : Swagger `/docs`, ReDoc `/redoc`, métriques `/metrics`.
 
-| Méthode | Route | Fonction |
-|---|---|---|
-| POST | `/api/analyze` | Analyse un texte médical. |
-| POST | `/api/analyze/file` | Analyse un fichier transmis. |
-| POST | `/api/ocr` | Extrait le texte d’une image puis l’analyse. |
-| POST | `/api/recognize` | Lance la reconnaissance visuelle d’un produit. |
-| POST | `/api/match-image` | Compare une image aux références disponibles. |
-| GET | `/api/medications` | Liste ou recherche les médicaments. |
-| GET | `/api/medications/{id}` | Récupère une fiche médicament. |
-| POST | `/api/medications` | Ajoute une fiche (administrateur). |
-| PUT | `/api/medications/{id}` | Met à jour une fiche (administrateur). |
-| DELETE | `/api/medications/{id}` | Supprime une fiche (administrateur). |
-| GET | `/api/samples` | Liste les exemples disponibles. |
-| GET | `/api/samples/{id}` | Récupère un exemple. |
-| GET | `/api/health` | Vérifie l’état du service. |
+## 9. Exigences non fonctionnelles
 
-La documentation interactive est disponible sur `/docs` et la documentation ReDoc sur `/redoc` lorsque le backend est démarré.
+### Ergonomie et performance
 
-## 9. Données et modèle de persistance
+- Interface responsive sur navigateurs modernes desktop/mobile.
+- États de chargement, étapes de traitement et erreurs actionnables.
+- Une panne du LLM facultatif ne bloque pas l’analyse structurée disponible.
+- Les alertes médicales et avertissements d’usage doivent être visibles et compréhensibles par un non-spécialiste.
 
-La table principale `medications` comprend au minimum : identifiant, nom, marque, principe actif, dosage, forme, catégorie, description, mots-clés, informations détaillées et dates de création/mise à jour.
+### Sécurité et confidentialité : prérequis production
 
-Le chargement initial provient de `backend/data/medications.json`. L’import n’est réalisé que si le catalogue PostgreSQL est vide, afin de préserver les modifications ultérieures effectuées par un administrateur.
+- Les mots de passe sont hachés PBKDF2-HMAC-SHA256 avec sel ; aucun mot de passe en clair.
+- `AUTH_SECRET_KEY` doit être aléatoire, durable et stockée dans un gestionnaire de secrets ; la clé de secours locale est interdite en production.
+- Définir `CORS_ORIGINS`, déployer HTTPS, protéger contre XSS, prévoir renouvellement/révocation de sessions et limitation de débit des routes sensibles.
+- Conserver `DATABASE_URL`, clés OCR/Groq et clé admin hors Git, puis les révoquer en cas d’exposition.
+- Mettre en place rétention, effacement de compte, sauvegarde/restauration chiffrée et journalisation sans données médicales.
+- Avant ouverture au public : analyse d’impact RGPD, base légale, consentement, droits d’accès/effacement/export, sous-traitants et hébergement compatible données de santé.
 
-## 10. Installation et exploitation
+### Exploitation et qualité
 
-### Prérequis
+- Le client du service de sécurité limite l’appel à 5 secondes et répond 503 si le service est indisponible.
+- `/api/health`, healthcheck du microservice et `/metrics` doivent être supervisés ; contrôler disponibilité, latence, erreurs externes et DB.
+- Prometheus/Grafana, MLflow et les services Docker doivent être sécurisés avant exposition réseau.
+- Tests présents : pipeline, matching, OCR/vision, imports et schéma ML. La CI exécute actuellement le test de schéma ML et le build frontend à chaque push/pull request.
 
-- Python 3.10 ou supérieur ;
-- Node.js 18 ou supérieur et npm ;
-- Docker Desktop ;
-- une clé OCR.space pour les fonctions OCR ;
-- une clé Groq/API compatible OpenAI pour les fonctions IA optionnelles ;
-- le modèle spaCy français si les modules NLP concernés l’exigent.
+## 10. Limites connues
 
-### Variables d’environnement
-
-Créer `backend/.env` à partir du modèle et définir au minimum :
-
-```env
-DATABASE_URL=postgresql+psycopg://medcover:medcover@localhost:5432/medcover
-ADMIN_API_KEY=une-cle-longue-et-aleatoire
-CORS_ORIGINS=http://localhost:5173
-GROQ_API_KEY=votre-cle
-OCR_SPACE_API_KEY=votre-cle
-```
-
-### Démarrage local
-
-```bash
-docker compose up -d db
-./start.sh
-```
-
-Le frontend est ensuite accessible sur `http://localhost:5173`, le backend sur `http://localhost:8000` et Swagger sur `http://localhost:8000/docs`.
+- La base d’interactions est volontairement réduite à la règle AINS + anticoagulant ; elle ne couvre ni toutes les interactions ni ajustements de dose.
+- Catalogue et contenu médical nécessitent validation et maintenance par des sources pharmaceutiques de référence.
+- OCR/vision peuvent se tromper ; emballage et ordonnance originaux font foi.
+- Le modèle ML est synthétique, pédagogique et impropre à l’évaluation médicale individuelle.
+- L’authentification et la clé admin partagée sont adaptées à une démo locale, pas à elles seules à une production.
+- FR/EN/ar n’est pas une localisation complète de tous les écrans.
+- L’écran charge jusqu’à 1 000 fiches ; une pagination et un filtrage serveur enrichi sont nécessaires pour un très grand catalogue.
 
 ## 11. Critères de recette
 
-Le projet est considéré conforme lorsque les scénarios suivants réussissent :
+1. Un utilisateur crée un compte, se reconnecte et modifie son dossier ; un autre compte n’accède pas à ses données.
+2. Un texte exemple produit métadonnées et données détectables, même sans Groq.
+3. Un `.txt` importe son contenu et respecte le seuil minimal.
+4. Une image lisible affiche OCR + analyse ; une image illisible produit un message clair.
+5. La caméra nécessite le consentement et peut être arrêtée/reprise.
+6. Une faute réaliste de nom retourne une correspondance approchante explicitement non certaine.
+7. Une ordonnance est enregistrée et marquée à vérifier ; aucun traitement ne devient actif sans action explicite.
+8. Un utilisateur ajoute, arrête et supprime ses traitements sans voir ceux d’autrui.
+9. Allergie déclarée ou doublon produit un signal ; l’absence de signal n’est jamais garantie de sécurité.
+10. Les écritures catalogue échouent sans clé valide et réussissent avec elle.
+11. `/api/health`, service Safety et `/metrics` répondent une fois les services démarrés.
+12. Le modèle ML indisponible produit une erreur explicite ; entraîné, il renvoie niveau, confiance, version et avertissement.
 
-1. PostgreSQL démarre et devient joignable avant le lancement du backend.
-2. L’API répond positivement à `/api/health`.
-3. Une analyse de texte d’exemple retourne au moins les métadonnées, les entités et le résultat de rapprochement éventuel.
-4. Une photographie lisible déclenche un traitement OCR et affiche le texte extrait ou une erreur compréhensible.
-5. Une variation orthographique d’un médicament connu retourne la meilleure correspondance avec un score de confiance.
-6. La recherche catalogue filtre les résultats par nom, marque ou principe actif.
-7. Sans clé administrateur valide, les opérations d’écriture renvoient un refus ; avec une clé valide, elles sont exécutées.
-8. L’interface affiche un état de chargement et une erreur claire lorsque le backend ou un service externe est indisponible.
+## 12. Livrables
 
-## 12. Livrables attendus
+- Frontend React/Vite, API FastAPI et microservice Safety.
+- Schéma PostgreSQL, catalogue initial et scripts d’import.
+- `docker-compose.yml`, `start.sh`, dépendances et guide de démarrage.
+- Documentation OpenAPI, tests, CI et configuration Prometheus/Grafana.
+- Fichier `backend/.env` non versionné : `DATABASE_URL`, `AUTH_SECRET_KEY`, `SAFETY_SERVICE_URL`, `OCR_SPACE_API_KEY`, `GROQ_API_KEY`, `CORS_ORIGINS`.
 
-- Code source frontend et backend ;
-- fichier `docker-compose.yml` pour PostgreSQL ;
-- scripts de démarrage et d’import ;
-- fichier d’exemple des variables d’environnement, sans secrets réels ;
-- jeu de données initial de médicaments ;
-- documentation API FastAPI ;
-- présent cahier des charges ;
-- rapport de tests et captures d’écran pour la soutenance.
+## 13. Évolutions recommandées avant production
 
-## 13. Limites et évolutions possibles
-
-- Ajouter une authentification utilisateur et des rôles administrateur.
-- Mettre en place des migrations de base de données (par exemple Alembic).
-- Ajouter des tests unitaires, d’intégration et end-to-end automatisés.
-- Journaliser les erreurs et mettre en place une supervision de production.
-- Améliorer la précision sur les médicaments multilingues et ajouter une validation par un pharmacien.
-- Déployer l’application avec HTTPS, gestion centralisée des secrets et stockage objet sécurisé des images si leur conservation devient nécessaire.
-- Intégrer une base médicamenteuse officielle et maintenir les données selon une procédure de validation médicale.
+1. Valider le contenu médical et intégrer des référentiels médicaments/interactions maintenus sous gouvernance pharmaceutique.
+2. Compléter la conformité données de santé : RGPD, hébergement, consentements, audit, chiffrement et politique de conservation.
+3. Remplacer la clé admin partagée par rôles, traçabilité et éventuellement MFA.
+4. Ajouter migrations Alembic, tests d’intégration PostgreSQL, E2E caméra/UI, scans de sécurité et charge.
+5. Protéger les routes d’analyse afin de maîtriser coûts OCR/LLM et abus.
+6. Finaliser internationalisation, accessibilité et pagination serveur.
+7. Ajouter vérification e-mail, réinitialisation de mot de passe, révocation de sessions et suppression complète de compte.

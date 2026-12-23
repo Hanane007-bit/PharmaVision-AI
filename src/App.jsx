@@ -9,8 +9,14 @@ import MedicationCatalog from './components/MedicationCatalog'
 import UserProfile from './components/UserProfile'
 import PrescriptionImport from './components/PrescriptionImport'
 import ActiveTreatments from './components/ActiveTreatments'
-import SafetyAlerts from './components/SafetyAlerts'
-import PreventionAdvice from './components/PreventionAdvice'
+import RiskPrediction from './components/RiskPrediction'
+import AdminPanel from './components/AdminPanel'
+import MedicationCreate from './components/MedicationCreate'
+import UserDashboard from './components/UserDashboard'
+import AnalysisHistory from './components/AnalysisHistory'
+import Reminders from './components/Reminders'
+import AccountSecurity from './components/AccountSecurity'
+import HealthSafety from './components/HealthSafety'
 import './App.css'
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
@@ -24,34 +30,38 @@ function App() {
   const [error, setError] = useState(null)
   const [processingSteps, setProcessingSteps] = useState([])
   const [ocrResult, setOcrResult] = useState(null)
-  const [activePage, setActivePage] = useState('analyze')
-  const [language, setLanguage] = useState('fr')
+  const [activePage, setActivePage] = useState('dashboard')
   const [authToken, setAuthToken] = useState(() => localStorage.getItem('pharmavision_token') || '')
   const [authChecked, setAuthChecked] = useState(false)
+  const [currentUser, setCurrentUser] = useState(null)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
 
   useEffect(() => {
     if (!authToken) { setAuthChecked(true); return }
     fetch(`${API_BASE}/auth/me`, { headers: { Authorization: `Bearer ${authToken}` } })
       .then(response => {
         if (!response.ok) throw new Error('Session expirée')
-        setAuthChecked(true)
+        return response.json()
       })
+      .then(user => { setCurrentUser(user); setActivePage(user.role === 'admin' ? 'admin' : 'dashboard'); setAuthChecked(true) })
       .catch(() => {
         localStorage.removeItem('pharmavision_token')
         setAuthToken('')
+        setCurrentUser(null)
         setAuthChecked(true)
       })
   }, [authToken])
 
   const handleAuthenticated = (token) => {
     setAuthToken(token)
-    setActivePage('analyze')
+    setActivePage('dashboard')
   }
 
   const handleLogout = () => {
     localStorage.removeItem('pharmavision_token')
     setAuthToken('')
-    setActivePage('analyze')
+    setCurrentUser(null)
+    setActivePage('dashboard')
   }
 
   if (!authChecked) return <div className="app auth-loading"><img className="logo-icon" src="/pharmavision-logo.svg" alt="" /><p>Vérification de votre session…</p></div>
@@ -96,7 +106,7 @@ function App() {
     try {
       const response = await fetch(`${API_BASE}/analyze`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
         body: JSON.stringify({ text, use_llm: true }),
       })
 
@@ -250,26 +260,42 @@ function App() {
             <h1>PharmaVision-AI</h1>
           </div>
           <p className="subtitle">Analyse intelligente des emballages de médicaments</p>
-          <div className="language-switcher" aria-label="Langue de l’interface">
-            <button className={language === 'fr' ? 'active' : ''} onClick={() => setLanguage('fr')}>FR</button>
-            <button className={language === 'en' ? 'active' : ''} onClick={() => setLanguage('en')}>EN</button>
-            <button className={language === 'ar' ? 'active' : ''} onClick={() => setLanguage('ar')}>العربية</button>
-          </div>
-          <nav className="app-nav" aria-label="Navigation principale">
-            <button className={activePage === 'analyze' ? 'active' : ''} onClick={() => setActivePage('analyze')}>Analyse</button>
-            <button className={activePage === 'catalogue' ? 'active' : ''} onClick={() => setActivePage('catalogue')}>Catalogue</button>
-            <button className={activePage === 'profile' ? 'active' : ''} onClick={() => setActivePage('profile')}>Mon dossier</button>
-            <button className={activePage === 'prescriptions' ? 'active' : ''} onClick={() => setActivePage('prescriptions')}>Ordonnances</button>
-            <button className={activePage === 'treatments' ? 'active' : ''} onClick={() => setActivePage('treatments')}>Traitements</button>
-            <button className={activePage === 'alerts' ? 'active' : ''} onClick={() => setActivePage('alerts')}>Alertes</button>
-            <button className={activePage === 'prevention' ? 'active' : ''} onClick={() => setActivePage('prevention')}>Prévention</button>
-          </nav>
+          <button className={`sidebar-toggle ${sidebarOpen ? 'open' : ''}`} onClick={() => setSidebarOpen(open => !open)} aria-expanded={sidebarOpen} aria-label={sidebarOpen ? 'Masquer le menu' : 'Afficher le menu'} title={sidebarOpen ? 'Masquer le menu' : 'Afficher le menu'}>
+            <span></span><span></span><span></span>
+          </button>
         </div>
       </header>
 
       <main className="main">
-        <div className="container">
-          {activePage === 'catalogue' ? <MedicationCatalog apiBase={API_BASE} language={language} /> : activePage === 'profile' ? <UserProfile apiBase={API_BASE} onLogout={handleLogout} /> : activePage === 'prescriptions' ? <PrescriptionImport apiBase={API_BASE} /> : activePage === 'treatments' ? <ActiveTreatments apiBase={API_BASE} /> : activePage === 'alerts' ? <SafetyAlerts apiBase={API_BASE} /> : activePage === 'prevention' ? <PreventionAdvice apiBase={API_BASE} /> : <>
+        <div className={`app-workspace ${sidebarOpen ? '' : 'sidebar-collapsed'}`}>
+          <aside className="app-sidebar">
+            {currentUser?.role === 'admin'
+              ? <div className="user-identity admin-identity"><span>Administrateur connecté</span><strong>{currentUser?.full_name || 'Administrateur'}</strong><small>Accès sécurisé</small></div>
+              : <button className="user-identity" onClick={() => setActivePage('profile')}><span>Utilisateur connecté</span><strong>{currentUser?.full_name || 'Utilisateur'}</strong><small>Voir mon dossier →</small></button>}
+            <div className="sidebar-divider" />
+            <span className="services-label">{currentUser?.role === 'admin' ? 'Administration' : 'Services'}</span>
+            <nav className="app-nav" aria-label="Navigation principale">
+              {currentUser?.role === 'admin' ? <>
+              <button className={activePage === 'admin' ? 'active' : ''} onClick={() => setActivePage('admin')}>Tableau de bord</button>
+              <button className={activePage === 'catalogue' ? 'active' : ''} onClick={() => setActivePage('catalogue')}>Catalogue</button>
+              <button className={activePage === 'add-medication' ? 'active' : ''} onClick={() => setActivePage('add-medication')}>Ajouter un médicament</button>
+              <button className={activePage === 'risk' ? 'active' : ''} onClick={() => setActivePage('risk')}>Priorisation ML</button>
+              <button className="nav-logout" onClick={handleLogout}>Déconnexion</button>
+              </> : <>
+              <button className={activePage === 'dashboard' ? 'active' : ''} onClick={() => setActivePage('dashboard')}>Tableau de bord</button>
+              <button className={activePage === 'analyze' ? 'active' : ''} onClick={() => setActivePage('analyze')}>Analyse</button>
+              <button className={activePage === 'analysis-history' ? 'active' : ''} onClick={() => setActivePage('analysis-history')}>Mes analyses</button>
+              <button className={activePage === 'reminders' ? 'active' : ''} onClick={() => setActivePage('reminders')}>Rappels</button>
+              <button className={activePage === 'profile' ? 'active' : ''} onClick={() => setActivePage('profile')}>Mon dossier</button>
+              <button className={activePage === 'prescriptions' ? 'active' : ''} onClick={() => setActivePage('prescriptions')}>Ordonnances</button>
+              <button className={activePage === 'treatments' ? 'active' : ''} onClick={() => setActivePage('treatments')}>Traitements</button>
+              <button className={activePage === 'health-safety' ? 'active' : ''} onClick={() => setActivePage('health-safety')}>Santé et sécurité</button>
+              <button className={activePage === 'security' ? 'active' : ''} onClick={() => setActivePage('security')}>Sécurité et données</button>
+              </>}
+            </nav>
+          </aside>
+          <div className="container workspace-content">
+          {activePage === 'admin' && currentUser?.role === 'admin' ? <AdminPanel apiBase={API_BASE} currentUser={currentUser} /> : activePage === 'add-medication' && currentUser?.role === 'admin' ? <MedicationCreate apiBase={API_BASE} onCreated={() => setActivePage('catalogue')} /> : activePage === 'risk' && currentUser?.role === 'admin' ? <RiskPrediction apiBase={API_BASE} /> : activePage === 'dashboard' && currentUser?.role !== 'admin' ? <UserDashboard apiBase={API_BASE} user={currentUser} onNavigate={setActivePage} /> : activePage === 'analysis-history' ? <AnalysisHistory apiBase={API_BASE} onAnalyze={() => setActivePage('analyze')} /> : activePage === 'reminders' ? <Reminders apiBase={API_BASE} /> : activePage === 'security' ? <AccountSecurity apiBase={API_BASE} onLogout={handleLogout} /> : activePage === 'health-safety' ? <HealthSafety apiBase={API_BASE} onNavigate={setActivePage} /> : activePage === 'catalogue' && currentUser?.role === 'admin' ? <MedicationCatalog apiBase={API_BASE} isAdmin /> : activePage === 'profile' ? <UserProfile apiBase={API_BASE} onLogout={handleLogout} /> : activePage === 'prescriptions' ? <PrescriptionImport apiBase={API_BASE} /> : activePage === 'treatments' ? <ActiveTreatments apiBase={API_BASE} /> : <>
           {!results && !visionResults ? (
             <>
               {/* Input Mode Tabs */}
@@ -604,6 +630,7 @@ function App() {
             </div>
           )}
           </>}
+          </div>
         </div>
       </main>
 

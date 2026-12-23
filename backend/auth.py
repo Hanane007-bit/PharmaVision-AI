@@ -29,7 +29,9 @@ def verify_password(password: str, stored: str) -> bool:
 def _secret() -> bytes:
     secret = os.getenv("AUTH_SECRET_KEY")
     if not secret:
-        # Fine for a local demo; deployments must configure a durable random key.
+        if os.getenv("APP_ENV", "development").lower() in {"production", "prod"}:
+            raise RuntimeError("AUTH_SECRET_KEY must be configured in production")
+        # Local development only. Production startup validates this setting.
         secret = "local-development-key-change-me"
     return secret.encode()
 

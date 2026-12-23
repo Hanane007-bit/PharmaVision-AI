@@ -26,6 +26,28 @@ except ImportError:
                     key, value = line.split('=', 1)
                     os.environ[key.strip()] = value.strip()
 
+
+def validate_production_settings() -> None:
+    """Fail fast instead of starting a public API with demonstration secrets."""
+    if os.getenv("APP_ENV", "development").lower() not in {"production", "prod"}:
+        return
+
+    required = ("DATABASE_URL", "AUTH_SECRET_KEY", "CORS_ORIGINS")
+    missing = [name for name in required if not os.getenv(name, "").strip()]
+    if missing:
+        raise RuntimeError(f"Missing production configuration: {', '.join(missing)}")
+
+    value = os.environ["AUTH_SECRET_KEY"]
+    if len(value) < 32 or value.lower().startswith(("change", "example", "votre")):
+        raise RuntimeError("AUTH_SECRET_KEY must be a random secret of at least 32 characters in production")
+
+    origins = [origin.strip() for origin in os.environ["CORS_ORIGINS"].split(",") if origin.strip()]
+    if not origins or "*" in origins or any(not origin.startswith("https://") for origin in origins):
+        raise RuntimeError("CORS_ORIGINS must contain only explicit HTTPS origins in production")
+
+
+validate_production_settings()
+
 from api.routes import router as api_router
 from database import initialize_database
 

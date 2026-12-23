@@ -41,10 +41,12 @@ env/
 ENV/
 .venv
 
-# Environment variables
+# Environment variables and deployment secret files.
+# Keep only documented templates under version control.
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!backend/.env.example
 
 # Editor directories and files
 .vscode/*
