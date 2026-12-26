@@ -1,39 +1,30 @@
 function ResultCards({ results }) {
-    const { product, purpose, instructions, warnings, storage, closest_medical_match } = results
+    const { product, purpose, warnings, storage, closest_medical_match } = results
     
     // Get detailed info from closest match if available
     const detailedInfo = closest_medical_match?.detailed_info
     
     // Use detailed_info if available, otherwise use regular results
-    const finalInstructions = detailedInfo?.instructions || instructions
     const finalWarnings = detailedInfo?.warnings || warnings
     const finalStorage = detailedInfo?.storage || storage
-    const finalProduct = detailedInfo?.product ? {
-        ...product,
-        ...detailedInfo.product,
-        strength: detailedInfo.product.strength || product.strength
-    } : product
+    const finalProduct = product
 
     return (
         <div className="result-cards">
+            <div className="profile-notice"><strong>Résultat à vérifier :</strong> la correspondance peut être erronée. Comparez le nom, la substance, le dosage et la forme avec l’emballage et demandez conseil à un professionnel. Les posologies ne sont pas affichées ici.</div>
             {/* Closest Match Card - Prominent */}
             {closest_medical_match && (
                 <div className="result-card match-card">
                     <div className="result-card-header">
                         <span className="result-card-icon">🎯</span>
-                        <h4 className="result-card-title">Correspondance Médicale</h4>
+                        <h4 className="result-card-title">Correspondance possible à vérifier</h4>
                         {closest_medical_match.category && (
                             <span className="category-badge">{closest_medical_match.category}</span>
-                        )}
-                        {closest_medical_match.confidence > 0 && (
-                            <span className="result-card-confidence">
-                                {Math.round(closest_medical_match.confidence * 100)}% confiance
-                            </span>
                         )}
                     </div>
                     <div className="result-card-body">
                         <div className="result-item main">
-                            <span className="result-label">Produit Standard</span>
+                            <span className="result-label">Produit suggéré</span>
                             <span className="result-value large">{closest_medical_match.name}</span>
                         </div>
                         {closest_medical_match.description && (
@@ -56,11 +47,6 @@ function ResultCards({ results }) {
                 <div className="result-card-header">
                     <span className="result-card-icon">💊</span>
                     <h4 className="result-card-title">Détails du Produit</h4>
-                    {finalProduct.confidence > 0 && (
-                        <span className="result-card-confidence">
-                            {Math.round(finalProduct.confidence * 100)}% confiance
-                        </span>
-                    )}
                 </div>
                 <div className="result-card-body">
                     {finalProduct.name && (
@@ -126,74 +112,6 @@ function ResultCards({ results }) {
                 </div>
             )}
 
-            {/* Instructions Card */}
-            {finalInstructions && (
-                <div className="result-card">
-                    <div className="result-card-header">
-                        <span className="result-card-icon">💊</span>
-                        <h4 className="result-card-title">Instructions d'Utilisation</h4>
-                        {finalInstructions.confidence > 0 && (
-                            <span className="result-card-confidence">
-                                {Math.round(finalInstructions.confidence * 100)}% confiance
-                            </span>
-                        )}
-                    </div>
-                    <div className="result-card-body">
-                        {finalInstructions.dosage && (
-                            <div className="result-item">
-                                <span className="result-label">Dosage</span>
-                                <span className="result-value">{finalInstructions.dosage}</span>
-                            </div>
-                        )}
-                        {finalInstructions.frequency && (
-                            <div className="result-item">
-                                <span className="result-label">Fréquence</span>
-                                <span className="result-value">{finalInstructions.frequency}</span>
-                            </div>
-                        )}
-                        {finalInstructions.max_daily && (
-                            <div className="result-item">
-                                <span className="result-label">Maximum Journalier</span>
-                                <span className="result-value">{finalInstructions.max_daily}</span>
-                            </div>
-                        )}
-                        {finalInstructions.duration && (
-                            <div className="result-item">
-                                <span className="result-label">Durée</span>
-                                <span className="result-value">{finalInstructions.duration}</span>
-                            </div>
-                        )}
-                        {finalInstructions.administration && (
-                            <div className="result-item">
-                                <span className="result-label">Voie d'Administration</span>
-                                <span className="result-value">{finalInstructions.administration}</span>
-                            </div>
-                        )}
-                        {finalInstructions.special_instructions && finalInstructions.special_instructions.length > 0 && (
-                            <div className="info-section">
-                                <span className="result-label">Instructions Spéciales</span>
-                                <ul className="result-list">
-                                    {finalInstructions.special_instructions.map((inst, i) => (
-                                        <li key={i}>{inst}</li>
-                                    ))}
-                                </ul>
-                            </div>
-                        )}
-                        {finalInstructions.age_specific && finalInstructions.age_specific.length > 0 && (
-                            <div className="info-section">
-                                <span className="result-label">Dosage par Âge</span>
-                                <ul className="result-list">
-                                    {finalInstructions.age_specific.map((age, i) => (
-                                        <li key={i}>
-                                            {age.group}: {age.dosage} {age.age_range && `(${age.age_range})`}
-                                        </li>
-                                    ))}
-                                </ul>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            )}
 
             {/* Warnings Card */}
             {finalWarnings && finalWarnings.length > 0 && (

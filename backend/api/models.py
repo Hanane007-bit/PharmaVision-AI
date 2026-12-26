@@ -3,7 +3,7 @@ Pydantic Models for API Request/Response Validation
 """
 
 from typing import Dict, List, Optional, Any, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 # Request Models
@@ -80,7 +80,7 @@ class UserResponse(BaseModel):
     id: int
     full_name: str
     email: str
-    role: Literal["user", "admin"]
+    role: Literal["user", "admin", "doctor"]
 
 
 class AuthResponse(BaseModel):
@@ -94,8 +94,26 @@ class AdminUserResponse(UserResponse):
 
 
 class AdminUserUpdate(BaseModel):
-    role: Optional[Literal["user", "admin"]] = None
+    role: Optional[Literal["user", "admin", "doctor"]] = None
     is_active: Optional[bool] = None
+
+
+class DoctorPatientCreate(BaseModel):
+    last_name: str = Field(min_length=1, max_length=59)
+    first_name: str = Field(min_length=1, max_length=60)
+    birth_date: str = Field(min_length=10, max_length=10)
+    cin: str = Field(min_length=1, max_length=40)
+    phone: str = Field(min_length=1, max_length=40)
+    sex: Literal["female", "male", "other"]
+    email: Optional[str] = Field(default=None, max_length=254)
+    city: Optional[str] = Field(default=None, max_length=120)
+    address: Optional[str] = Field(default=None, max_length=255)
+    coverage: Optional[str] = Field(default=None, max_length=100)
+    insurance_number: Optional[str] = Field(default=None, max_length=100)
+    blood_group: Optional[Literal["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]] = None
+    emergency_name: Optional[str] = Field(default=None, max_length=120)
+    emergency_relationship: Optional[str] = Field(default=None, max_length=80)
+    emergency_phone: Optional[str] = Field(default=None, max_length=40)
 
 
 class AdminPasswordReset(BaseModel):
@@ -119,12 +137,20 @@ class ReminderResponse(ReminderPayload):
     id: int
 
 
+class AllergyDetail(BaseModel):
+    substance: str = Field(min_length=1, max_length=255)
+    reaction: str = Field(default="", max_length=500)
+    approximate_date: str = Field(default="", max_length=100)
+
+
 class HealthProfilePayload(BaseModel):
     birth_date: Optional[str] = Field(default=None, max_length=10)
     biological_sex: Optional[Literal["female", "male"]] = None
     weight_kg: Optional[float] = Field(default=None, ge=1, le=500)
     height_cm: Optional[float] = Field(default=None, ge=30, le=300)
     allergies: List[str] = Field(default_factory=list, max_length=50)
+    allergy_status: Optional[Literal["declared", "none_known", "unknown", "unreported"]] = None
+    allergy_details: List[AllergyDetail] = Field(default_factory=list, max_length=50)
     medical_history: List[str] = Field(default_factory=list, max_length=50)
     family_history: List[str] = Field(default_factory=list, max_length=50)
     chronic_conditions: List[str] = Field(default_factory=list, max_length=50)
@@ -133,10 +159,29 @@ class HealthProfilePayload(BaseModel):
     kidney_impairment: bool = False
     liver_impairment: bool = False
 
+    @model_validator(mode="after")
+    def validate_allergies(self):
+        self.allergies = [value.strip() for value in self.allergies if value.strip()]
+        if self.allergy_status is None:
+            object.__setattr__(self, "allergy_status", "declared" if self.allergies else "unreported")
+        if self.allergy_status != "declared" and (self.allergies or self.allergy_details):
+            raise ValueError("Les allergies renseignées nécessitent le statut allergies déclarées.")
+        if self.allergy_status == "declared" and not self.allergies:
+            raise ValueError("Ajoutez au moins une substance suspectée.")
+        if self.allergy_details and [entry.substance.strip() for entry in self.allergy_details] != self.allergies:
+            raise ValueError("Les substances et les détails des allergies doivent correspondre.")
+        return self
+
+
+class HealthProfileResponse(HealthProfilePayload):
+    updated_at: Optional[str] = None
+
 
 class PrescriptionAnalyzeRequest(BaseModel):
     text: Optional[str] = Field(default=None, max_length=20_000)
     image: Optional[str] = None
+    prescription_date: Optional[str] = Field(default=None, max_length=10)
+    prescriber: Optional[str] = Field(default=None, max_length=255)
 
 
 class PrescriptionItem(BaseModel):
@@ -155,7 +200,17 @@ class PrescriptionResponse(BaseModel):
     source_type: str
     source_text: str
     items: List[PrescriptionItem]
+    prescription_date: Optional[str] = None
+    prescriber: Optional[str] = None
     created_at: Optional[str] = None
+
+
+class PrescriptionItemCorrection(BaseModel):
+    name: str = Field(min_length=2, max_length=255)
+    active_ingredient: Optional[str] = Field(default=None, max_length=255)
+    dosage: Optional[str] = Field(default=None, max_length=120)
+    frequency: Optional[str] = Field(default=None, max_length=180)
+    duration: Optional[str] = Field(default=None, max_length=180)
 
 
 class ActiveTreatmentPayload(BaseModel):
@@ -163,6 +218,11 @@ class ActiveTreatmentPayload(BaseModel):
     active_ingredient: Optional[str] = Field(default=None, max_length=255)
     dosage: Optional[str] = Field(default=None, max_length=120)
     frequency: Optional[str] = Field(default=None, max_length=180)
+    quantity: Optional[str] = Field(default=None, max_length=120)
+    administration_route: Optional[str] = Field(default=None, max_length=120)
+    reason: Optional[str] = Field(default=None, max_length=500)
+    treatment_type: Optional[Literal["prescription", "non_prescription", "herbal", "supplement", "other"]] = None
+    as_needed: Optional[bool] = None
     start_date: Optional[str] = Field(default=None, max_length=10)
     end_date: Optional[str] = Field(default=None, max_length=10)
     notes: Optional[str] = Field(default=None, max_length=2_000)
@@ -172,6 +232,7 @@ class ActiveTreatmentPayload(BaseModel):
 class ActiveTreatmentResponse(ActiveTreatmentPayload):
     id: int
     status: str
+    updated_at: Optional[str] = None
 
 
 class TreatmentStatusPayload(BaseModel):
@@ -190,12 +251,17 @@ class SafetyAlert(BaseModel):
     message: str
     action: str
     medications: List[str]
+    trigger: str = "Détail du déclenchement indisponible pour cette règle."
+    source: str = "Source de la règle indisponible ; validation clinique non établie."
+    limitations: str = "Couverture limitée ; une vérification professionnelle reste nécessaire."
 
 
 class SafetyCheckResponse(BaseModel):
     alerts: List[SafetyAlert]
     checked_treatments: int
     disclaimer: str
+    check_status: Literal["incomplete", "impossible"]
+    missing_information: List[str]
 
 
 class PreventionAdvice(BaseModel):
@@ -203,6 +269,7 @@ class PreventionAdvice(BaseModel):
     text: str
     actions: List[str]
     source_url: Optional[str] = None
+    based_on: Optional[str] = None
 
 
 class PreventionResponse(BaseModel):

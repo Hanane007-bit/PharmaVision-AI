@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+node_modules
+dist
+backend
+services
+monitoring
+tests
+*.md
+.DS_Store
+*.log

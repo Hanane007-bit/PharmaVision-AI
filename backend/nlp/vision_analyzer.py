@@ -42,7 +42,7 @@ class VisionAnalyzer:
         if not image_url.startswith("data:"):
             image_url = f"data:image/jpeg;base64,{base64_image}"
         prompt = """Inspect this image of a medicine package. Read only information visibly printed on the package. Do not diagnose, recommend treatment, or infer facts that are not visible. Return valid JSON only with exactly these keys:
-{"recognized": true, "name": "brand/product name or empty string", "active_ingredient": "visible active ingredient or empty string", "dosage": "visible strength/dosage or empty string", "form": "visible pharmaceutical form or empty string", "confidence": 0.0, "visible_text": "short transcription of useful package text"}
+{"recognized": true, "name": "brand/product name or empty string", "active_ingredient": "visible active ingredient or empty string", "dosage": "visible strength/dosage or empty string", "form": "visible pharmaceutical form or empty string", "visible_text": "short transcription of useful package text"}
 If this is not clearly a medicine package, set recognized to false and leave the other strings empty."""
         try:
             response = self.client.responses.create(
@@ -55,10 +55,6 @@ If this is not clearly a medicine package, set recognized to false and leave the
                 store=False,
             )
             data = self._parse_json(response.output_text)
-            try:
-                confidence = max(0.0, min(1.0, float(data.get("confidence", 0.0))))
-            except (TypeError, ValueError):
-                confidence = 0.0
             return {
                 "success": True,
                 "recognized": bool(data.get("recognized")),
@@ -68,7 +64,7 @@ If this is not clearly a medicine package, set recognized to false and leave the
                     "dosage": str(data.get("dosage") or ""),
                     "form": str(data.get("form") or ""),
                 },
-                "confidence": confidence,
+                "confidence": None,
                 "visible_text": str(data.get("visible_text") or ""),
                 "source": "groq_vision",
                 "model": self.model,

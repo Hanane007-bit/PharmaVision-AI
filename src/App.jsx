@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react'
 import TextInput from './components/TextInput'
 import CameraCapture from './components/CameraCapture'
-import ProcessingDashboard from './components/ProcessingDashboard'
 import ResultCards from './components/ResultCards'
 import EntityHighlighter from './components/EntityHighlighter'
-import InsightsPanel from './components/InsightsPanel'
 import MedicationCatalog from './components/MedicationCatalog'
 import UserProfile from './components/UserProfile'
 import PrescriptionImport from './components/PrescriptionImport'
@@ -13,10 +11,13 @@ import RiskPrediction from './components/RiskPrediction'
 import AdminPanel from './components/AdminPanel'
 import MedicationCreate from './components/MedicationCreate'
 import UserDashboard from './components/UserDashboard'
+import ConsultationSummary from './components/ConsultationSummary'
 import AnalysisHistory from './components/AnalysisHistory'
 import Reminders from './components/Reminders'
 import AccountSecurity from './components/AccountSecurity'
 import HealthSafety from './components/HealthSafety'
+import PatientSummary from './components/PatientSummary'
+import DoctorWorkspace from './components/DoctorWorkspace'
 import './App.css'
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
@@ -28,7 +29,6 @@ function App() {
   const [results, setResults] = useState(null)
   const [visionResults, setVisionResults] = useState(null) // Vision recognition results
   const [error, setError] = useState(null)
-  const [processingSteps, setProcessingSteps] = useState([])
   const [ocrResult, setOcrResult] = useState(null)
   const [activePage, setActivePage] = useState('dashboard')
   const [authToken, setAuthToken] = useState(() => localStorage.getItem('pharmavision_token') || '')
@@ -57,19 +57,28 @@ function App() {
     setActivePage('dashboard')
   }
 
-  const handleLogout = () => {
+  const handleLogout = async (serverRevoked = false) => {
+    if (serverRevoked !== true && authToken) {
+      try {
+        const response = await fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } })
+        if (!response.ok && response.status !== 401) throw new Error('Déconnexion serveur impossible')
+      } catch {
+        window.alert('Déconnexion locale effectuée, mais la session serveur n’a pas pu être révoquée. Réessayez après vous être reconnecté(e).')
+      }
+    }
     localStorage.removeItem('pharmavision_token')
     setAuthToken('')
     setCurrentUser(null)
     setActivePage('dashboard')
   }
 
-  if (!authChecked) return <div className="app auth-loading"><img className="logo-icon" src="/pharmavision-logo.svg" alt="" /><p>Vérification de votre session…</p></div>
+  if (!authChecked) return <div className="app auth-loading"><p>Vérification de votre session…</p></div>
 
   if (!authToken) return <div className="app auth-gate">
-    <header className="header"><div className="header-content"><div className="logo"><img className="logo-icon" src="/pharmavision-logo.svg" alt="Logo PharmaVision-AI" /><h1>PharmaVision-AI</h1></div><p className="subtitle">Votre espace personnel de suivi médicamenteux</p></div></header>
     <main className="main"><div className="container"><UserProfile apiBase={API_BASE} onAuthenticated={handleAuthenticated} /></div></main>
   </div>
+
+  if (currentUser?.role === 'doctor') return <DoctorWorkspace user={currentUser} apiBase={API_BASE} token={authToken} onLogout={handleLogout} />
 
   const handleAnalyze = async (text) => {
     setInputText(text)
@@ -77,31 +86,6 @@ function App() {
     setError(null)
     setResults(null)
     setOcrResult(null)
-
-    // Initialize processing steps
-    const steps = [
-      { name: 'Prétraitement du texte', status: 'pending' },
-      { name: 'Extraction des entités', status: 'pending' },
-      { name: 'Classification des sections', status: 'pending' },
-      { name: 'Analyse du dosage', status: 'pending' },
-      { name: 'Détection des avertissements', status: 'pending' },
-      { name: 'Analyse IA', status: 'pending' },
-      { name: 'Génération du résultat', status: 'pending' },
-    ]
-    setProcessingSteps(steps)
-
-    // Simulate step progression
-    for (let i = 0; i < steps.length - 1; i++) {
-      await new Promise(resolve => setTimeout(resolve, 300))
-      setProcessingSteps(prev => {
-        const updated = [...prev]
-        updated[i].status = 'completed'
-        if (i + 1 < updated.length) {
-          updated[i + 1].status = 'running'
-        }
-        return updated
-      })
-    }
 
     try {
       const response = await fetch(`${API_BASE}/analyze`, {
@@ -114,15 +98,8 @@ function App() {
 
       const data = await response.json()
       setResults(data)
-      setProcessingSteps(prev => prev.map(s => ({ ...s, status: 'completed' })))
     } catch (err) {
       setError(err.message)
-      setProcessingSteps(prev => {
-        const updated = [...prev]
-        const running = updated.findIndex(s => s.status === 'running')
-        if (running !== -1) updated[running].status = 'error'
-        return updated
-      })
     } finally {
       setIsAnalyzing(false)
     }
@@ -134,19 +111,6 @@ function App() {
     setResults(null)
     setOcrResult(null)
 
-    // Initialize OCR processing steps
-    const steps = [
-      { name: 'Traitement de l’image', status: 'running' },
-      { name: 'Extraction OCR', status: 'pending' },
-      { name: 'Prétraitement du texte', status: 'pending' },
-      { name: 'Extraction des entités', status: 'pending' },
-      { name: 'Classification des sections', status: 'pending' },
-      { name: 'Analyse du dosage', status: 'pending' },
-      { name: 'Détection des avertissements', status: 'pending' },
-      { name: 'Génération du résultat', status: 'pending' },
-    ]
-    setProcessingSteps(steps)
-
     try {
       const response = await fetch(`${API_BASE}/ocr`, {
         method: 'POST',
@@ -154,14 +118,8 @@ function App() {
         body: JSON.stringify({ image: base64Image, use_llm: true }),
       })
 
-      // Mark OCR steps as complete
-      setProcessingSteps(prev => prev.map((s, i) =>
-        i < 2 ? { ...s, status: 'completed' } : s
-      ))
-
       if (!response.ok) {
-        const errData = await response.json()
-        throw new Error(errData.detail || 'Échec de l’analyse OCR')
+        throw new Error('La lecture de l’image est indisponible. Réessayez plus tard ou saisissez le texte.')
       }
 
       const data = await response.json()
@@ -173,19 +131,11 @@ function App() {
 
       if (data.analysis) {
         setResults(data.analysis)
-        setProcessingSteps(prev => prev.map(s => ({ ...s, status: 'completed' })))
       } else {
         setError(data.message || 'Aucun texte n’a pu être extrait de l’image')
-        setProcessingSteps(prev => prev.map((s, i) =>
-          i < 2 ? s : { ...s, status: 'error' }
-        ))
       }
     } catch (err) {
       setError(err.message)
-      setProcessingSteps(prev => {
-        const running = prev.findIndex(s => s.status === 'running')
-        return prev.map((s, i) => i === running ? { ...s, status: 'error' } : s)
-      })
     } finally {
       setIsAnalyzing(false)
     }
@@ -198,25 +148,7 @@ function App() {
     setVisionResults(null)
     setOcrResult(null)
 
-    // Initialize Vision processing steps
-    const steps = [
-      { name: 'Traitement de l’image', status: 'running' },
-      { name: 'Analyse Vision IA', status: 'pending' },
-      { name: 'Reconnaissance du produit', status: 'pending' },
-      { name: 'Extraction des informations', status: 'pending' },
-    ]
-    setProcessingSteps(steps)
-
     try {
-      // Mark first step complete
-      await new Promise(resolve => setTimeout(resolve, 300))
-      setProcessingSteps(prev => {
-        const updated = [...prev]
-        updated[0].status = 'completed'
-        updated[1].status = 'running'
-        return updated
-      })
-
       const response = await fetch(`${API_BASE}/recognize`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -224,19 +156,13 @@ function App() {
       })
 
       if (!response.ok) {
-        const errData = await response.json()
-        throw new Error(errData.detail || 'Échec de la reconnaissance visuelle')
+        throw new Error('La reconnaissance de l’image est indisponible. Réessayez plus tard ou saisissez le texte.')
       }
 
       const data = await response.json()
       setVisionResults(data)
-      setProcessingSteps(prev => prev.map(s => ({ ...s, status: 'completed' })))
     } catch (err) {
       setError(err.message)
-      setProcessingSteps(prev => {
-        const running = prev.findIndex(s => s.status === 'running')
-        return prev.map((s, i) => i === running ? { ...s, status: 'error' } : s)
-      })
     } finally {
       setIsAnalyzing(false)
     }
@@ -247,22 +173,21 @@ function App() {
     setResults(null)
     setVisionResults(null)
     setError(null)
-    setProcessingSteps([])
     setOcrResult(null)
   }
 
   return (
-    <div className="app">
-      <header className="header">
+    <div className={`app workspace-theme ${currentUser?.role === 'admin' ? 'admin-app' : 'patient-app'}`}>
+      <header className="header authenticated-header">
         <div className="header-content">
           <div className="logo">
-            <img className="logo-icon" src="/pharmavision-logo.svg" alt="Logo PharmaVision-AI" />
             <h1>PharmaVision-AI</h1>
           </div>
           <p className="subtitle">Analyse intelligente des emballages de médicaments</p>
           <button className={`sidebar-toggle ${sidebarOpen ? 'open' : ''}`} onClick={() => setSidebarOpen(open => !open)} aria-expanded={sidebarOpen} aria-label={sidebarOpen ? 'Masquer le menu' : 'Afficher le menu'} title={sidebarOpen ? 'Masquer le menu' : 'Afficher le menu'}>
             <span></span><span></span><span></span>
           </button>
+          <button className="header-logout" onClick={handleLogout}>Déconnexion</button>
         </div>
       </header>
 
@@ -280,22 +205,23 @@ function App() {
               <button className={activePage === 'catalogue' ? 'active' : ''} onClick={() => setActivePage('catalogue')}>Catalogue</button>
               <button className={activePage === 'add-medication' ? 'active' : ''} onClick={() => setActivePage('add-medication')}>Ajouter un médicament</button>
               <button className={activePage === 'risk' ? 'active' : ''} onClick={() => setActivePage('risk')}>Priorisation ML</button>
-              <button className="nav-logout" onClick={handleLogout}>Déconnexion</button>
               </> : <>
               <button className={activePage === 'dashboard' ? 'active' : ''} onClick={() => setActivePage('dashboard')}>Tableau de bord</button>
               <button className={activePage === 'analyze' ? 'active' : ''} onClick={() => setActivePage('analyze')}>Analyse</button>
               <button className={activePage === 'analysis-history' ? 'active' : ''} onClick={() => setActivePage('analysis-history')}>Mes analyses</button>
-              <button className={activePage === 'reminders' ? 'active' : ''} onClick={() => setActivePage('reminders')}>Rappels</button>
+              <button className={activePage === 'reminders' ? 'active' : ''} onClick={() => setActivePage('reminders')}>Horaires enregistrés</button>
               <button className={activePage === 'profile' ? 'active' : ''} onClick={() => setActivePage('profile')}>Mon dossier</button>
               <button className={activePage === 'prescriptions' ? 'active' : ''} onClick={() => setActivePage('prescriptions')}>Ordonnances</button>
               <button className={activePage === 'treatments' ? 'active' : ''} onClick={() => setActivePage('treatments')}>Traitements</button>
-              <button className={activePage === 'health-safety' ? 'active' : ''} onClick={() => setActivePage('health-safety')}>Santé et sécurité</button>
-              <button className={activePage === 'security' ? 'active' : ''} onClick={() => setActivePage('security')}>Sécurité et données</button>
+              <button className={activePage === 'consultation-summary' ? 'active' : ''} onClick={() => setActivePage('consultation-summary')}>Récapitulatif de consultation</button>
+              <button className={activePage === 'health-safety' ? 'active' : ''} onClick={() => setActivePage('health-safety')}>Vigilance thérapeutique</button>
+              <button className={activePage === 'account' ? 'active' : ''} onClick={() => setActivePage('account')}>Mon profil</button>
               </>}
             </nav>
           </aside>
           <div className="container workspace-content">
-          {activePage === 'admin' && currentUser?.role === 'admin' ? <AdminPanel apiBase={API_BASE} currentUser={currentUser} /> : activePage === 'add-medication' && currentUser?.role === 'admin' ? <MedicationCreate apiBase={API_BASE} onCreated={() => setActivePage('catalogue')} /> : activePage === 'risk' && currentUser?.role === 'admin' ? <RiskPrediction apiBase={API_BASE} /> : activePage === 'dashboard' && currentUser?.role !== 'admin' ? <UserDashboard apiBase={API_BASE} user={currentUser} onNavigate={setActivePage} /> : activePage === 'analysis-history' ? <AnalysisHistory apiBase={API_BASE} onAnalyze={() => setActivePage('analyze')} /> : activePage === 'reminders' ? <Reminders apiBase={API_BASE} /> : activePage === 'security' ? <AccountSecurity apiBase={API_BASE} onLogout={handleLogout} /> : activePage === 'health-safety' ? <HealthSafety apiBase={API_BASE} onNavigate={setActivePage} /> : activePage === 'catalogue' && currentUser?.role === 'admin' ? <MedicationCatalog apiBase={API_BASE} isAdmin /> : activePage === 'profile' ? <UserProfile apiBase={API_BASE} onLogout={handleLogout} /> : activePage === 'prescriptions' ? <PrescriptionImport apiBase={API_BASE} /> : activePage === 'treatments' ? <ActiveTreatments apiBase={API_BASE} /> : <>
+          {currentUser && currentUser.role !== 'admin' && activePage !== 'dashboard' && <PatientSummary apiBase={API_BASE} token={authToken} user={currentUser} activePage={activePage} onOpenProfile={() => setActivePage('profile')} />}
+          {activePage === 'admin' && currentUser?.role === 'admin' ? <AdminPanel apiBase={API_BASE} currentUser={currentUser} /> : activePage === 'add-medication' && currentUser?.role === 'admin' ? <MedicationCreate apiBase={API_BASE} onCreated={() => setActivePage('catalogue')} /> : activePage === 'risk' && currentUser?.role === 'admin' ? <RiskPrediction apiBase={API_BASE} /> : activePage === 'dashboard' && currentUser?.role !== 'admin' ? <UserDashboard apiBase={API_BASE} user={currentUser} onNavigate={setActivePage} /> : activePage === 'analysis-history' ? <AnalysisHistory apiBase={API_BASE} onAnalyze={() => setActivePage('analyze')} /> : activePage === 'reminders' ? <Reminders apiBase={API_BASE} /> : activePage === 'consultation-summary' ? <ConsultationSummary apiBase={API_BASE} onNavigate={setActivePage} /> : activePage === 'account' ? <AccountSecurity apiBase={API_BASE} onLogout={handleLogout} user={currentUser} /> : activePage === 'health-safety' ? <HealthSafety apiBase={API_BASE} onNavigate={setActivePage} /> : activePage === 'catalogue' && currentUser?.role === 'admin' ? <MedicationCatalog apiBase={API_BASE} isAdmin /> : activePage === 'profile' ? <UserProfile apiBase={API_BASE} /> : activePage === 'prescriptions' ? <PrescriptionImport apiBase={API_BASE} /> : activePage === 'treatments' ? <ActiveTreatments apiBase={API_BASE} /> : <>
           {!results && !visionResults ? (
             <>
               {/* Input Mode Tabs */}
@@ -329,12 +255,7 @@ function App() {
                 />
               )}
 
-              {processingSteps.length > 0 && (
-                <ProcessingDashboard
-                  steps={processingSteps}
-                  isComplete={!isAnalyzing && results !== null}
-                />
-              )}
+              {isAnalyzing && <div className="profile-notice" role="status">Analyse en cours…</div>}
 
               {error && (
                 <div className="error-message">
@@ -342,8 +263,8 @@ function App() {
                   <p>{error}</p>
                   <p className="error-hint">
                     {inputMode === 'camera'
-                      ? 'Vérifiez les clés API cloud et essayez une image plus nette.'
-                      : 'Vérifiez que le serveur backend est démarré.'}
+                      ? 'Essayez une image plus nette ou saisissez le texte.'
+                      : 'Réessayez dans quelques instants.'}
                   </p>
                 </div>
               )}
@@ -357,17 +278,16 @@ function App() {
               <div className="vision-result-banner">
                 <span>🧠</span>
                 <div>
-                  <strong>Analyse OCR + IA</strong>
+                  <strong>Résultat de la lecture de l’image</strong>
                   <p>
                     {visionResults.recognized
-                      ? `✅ Médicament détecté`
+                      ? 'Médicament possiblement détecté — à vérifier'
                       : '⚠️ Non reconnu comme médicament'}
-                    {' • '}
-                    Confiance: {Math.round((visionResults.confidence?.overall || 0.8) * 100)}%
-                    {visionResults.source && ` • Source: ${visionResults.source}`}
                   </p>
                 </div>
               </div>
+
+              <div className="profile-notice"><strong>Résultat à vérifier :</strong> comparez le nom, la substance active, le dosage et la forme avec l’emballage. Les posologies ne sont pas affichées ici ; demandez conseil à un professionnel.</div>
 
               <div className="vision-results-grid">
                 {/* Closest Match Card - NEW & PROMINENT */}
@@ -375,14 +295,14 @@ function App() {
                   <div className="vision-card match-card">
                     <div className="vision-card-header">
                       <span>🎯</span>
-                      <h3>Correspondance Médicale</h3>
+                      <h3>Correspondance possible à vérifier</h3>
                       {visionResults.closest_medical_match.category && (
                         <span className="category-badge">{visionResults.closest_medical_match.category}</span>
                       )}
                     </div>
                     <div className="vision-card-body">
                       <div className="vision-item main">
-                        <span className="vision-label">Produit Standard</span>
+                        <span className="vision-label">Produit suggéré</span>
                         <span className="vision-value large">{visionResults.closest_medical_match.name}</span>
                       </div>
                       {visionResults.closest_medical_match.description && (
@@ -434,61 +354,6 @@ function App() {
                   </div>
                 </div>
 
-                {/* Instructions Card */}
-                {(() => {
-                  const instructions = visionResults.instructions || visionResults.detailed_info?.instructions || visionResults.analysis?.instructions
-                  if (!instructions) return null
-                  return (
-                    <div className="vision-card">
-                      <div className="vision-card-header">
-                        <span>💊</span>
-                        <h3>Instructions d'Utilisation</h3>
-                      </div>
-                      <div className="vision-card-body">
-                        {instructions.dosage && (
-                          <div className="vision-item">
-                            <span className="vision-label">Dosage</span>
-                            <span className="vision-value">{instructions.dosage}</span>
-                          </div>
-                        )}
-                        {instructions.frequency && (
-                          <div className="vision-item">
-                            <span className="vision-label">Fréquence</span>
-                            <span className="vision-value">{instructions.frequency}</span>
-                          </div>
-                        )}
-                        {instructions.max_daily && (
-                          <div className="vision-item">
-                            <span className="vision-label">Maximum Journalier</span>
-                            <span className="vision-value">{instructions.max_daily}</span>
-                          </div>
-                        )}
-                        {instructions.duration && (
-                          <div className="vision-item">
-                            <span className="vision-label">Durée</span>
-                            <span className="vision-value">{instructions.duration}</span>
-                          </div>
-                        )}
-                        {instructions.administration && (
-                          <div className="vision-item">
-                            <span className="vision-label">Voie d'Administration</span>
-                            <span className="vision-value">{instructions.administration}</span>
-                          </div>
-                        )}
-                        {instructions.special_instructions && instructions.special_instructions.length > 0 && (
-                          <div className="info-section">
-                            <span className="vision-label">Instructions Spéciales</span>
-                            <ul className="vision-list">
-                              {instructions.special_instructions.map((inst, i) => (
-                                <li key={i}>{inst}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })()}
 
                 {/* Warnings Card */}
                 {(() => {
@@ -599,8 +464,8 @@ function App() {
                 <div className="ocr-result-banner">
                   <span>📷</span>
                   <div>
-                    <strong>Extraction OCR</strong>
-                    <p>{ocrResult.word_count || 0} mots extraits · confiance {Math.round((ocrResult.confidence || 0) * 100)} %</p>
+                    <strong>Texte lu sur l’image</strong>
+                    <p>{ocrResult.word_count || 0} mots extraits · Vérifiez le texte avec l’emballage.</p>
                   </div>
                 </div>
               )}
@@ -617,7 +482,6 @@ function App() {
 
                 <div className="results-right">
                   <ResultCards results={results} />
-                  <InsightsPanel insights={results.nlp_insights} />
                 </div>
               </div>
 

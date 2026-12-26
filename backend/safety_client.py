@@ -14,5 +14,5 @@ def call_safety_service(path: str, payload: dict) -> dict:
         response = requests.post(f"{SAFETY_SERVICE_URL}{path}", json=payload, timeout=5)
         response.raise_for_status()
         return response.json()
-    except requests.RequestException:
-        raise HTTPException(status_code=503, detail="Le service de sécurité est indisponible. Réessayez dans quelques instants.")
+    except (requests.RequestException, ValueError):
+        raise HTTPException(status_code=503, detail="Vérification impossible : le service de sécurité est indisponible ou sa réponse est invalide.")

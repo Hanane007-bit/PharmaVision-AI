@@ -16,6 +16,8 @@ jobs:
         with:
           node-version: "20"
       - run: pip install -r backend/requirements.txt
-      - run: PYTHONPATH=backend pytest backend/tests/test_ml_schema.py
+      - run: PYTHONPATH=backend pytest backend/tests/test_ml_schema.py backend/tests/test_roles.py backend/tests/test_doctor_patients.py backend/tests/test_allergy_profile.py backend/tests/test_active_treatment_details.py backend/tests/test_prescription_review.py backend/tests/test_safety_explanations.py backend/tests/test_confidence_unavailable.py backend/tests/test_session_revocation.py backend/tests/test_catalogue_access.py
       - run: npm ci
+      - run: npm run lint
+      - run: npm test
       - run: npm run build

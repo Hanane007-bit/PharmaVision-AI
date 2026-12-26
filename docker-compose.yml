@@ -1,9 +1,43 @@
 services:
+  frontend:
+    build:
+      context: .
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    build:
+      context: ./backend
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://medcover:medcover@db:5432/medcover
+      SAFETY_SERVICE_URL: http://safety-service:8001
+    ports:
+      - "127.0.0.1:${API_PORT:-18000}:8000"
+    volumes:
+      - ./backend/ml/artifacts:/app/ml/artifacts:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      safety-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 12
+      start_period: 30s
+
   safety-service:
     build:
       context: ./services/safety-service
     ports:
-      - "8001:8001"
+      - "127.0.0.1:${SAFETY_PORT:-18001}:8001"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
       interval: 5s
@@ -18,7 +52,7 @@ services:
       POSTGRES_USER: medcover
       POSTGRES_PASSWORD: medcover
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - medcover_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -31,21 +65,21 @@ services:
     image: ghcr.io/mlflow/mlflow:v3.18.2
     command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:////mlflow/mlflow.db --serve-artifacts --artifacts-destination /mlflow/artifacts
     ports:
-      - "${MLFLOW_PORT:-5001}:5000"
+      - "127.0.0.1:${MLFLOW_PORT:-5001}:5000"
     volumes:
       - mlflow_data:/mlflow
 
   prometheus:
     image: prom/prometheus:v2.54.1
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
 
   grafana:
     image: grafana/grafana:11.2.0
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro

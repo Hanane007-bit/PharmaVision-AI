@@ -20,7 +20,6 @@ def extract_prescription_items(text: str) -> list[dict]:
     match remain explicitly unverified rather than being silently discarded.
     """
     items: list[dict] = []
-    seen: set[str] = set()
     for raw_line in text.splitlines():
         line = " ".join(raw_line.split()).strip("-•–— ")
         if len(line) < 3 or re.fullmatch(r"(?:ordonnance|docteur|dr\.?|patient|date)[:\s\d/.-]*", line, re.I):
@@ -34,10 +33,6 @@ def extract_prescription_items(text: str) -> list[dict]:
         if not (dose or frequency or confidence >= 0.58):
             continue
         name = match.get("name") if confidence >= 0.58 else line.split(" ")[0]
-        key = f"{name}|{dose.group(0) if dose else ''}".lower()
-        if key in seen:
-            continue
-        seen.add(key)
         parsed_instructions = parse_dosage(line).get("instructions", [])
         parsed = parsed_instructions[0] if parsed_instructions else {}
         items.append({

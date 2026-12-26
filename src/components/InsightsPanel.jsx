@@ -8,10 +8,7 @@ function InsightsPanel({ insights }) {
         dosage_instruction_count = 0,
         has_pediatric_dosing = false,
         has_maximum_limit = false,
-        confidence_level = 0,
     } = insights || {}
-
-    const confidencePercent = Math.round(confidence_level * 100)
 
     return (
         <section className="insights-panel">
@@ -53,19 +50,6 @@ function InsightsPanel({ insights }) {
                         {has_pediatric_dosing ? '✓' : '—'}
                     </div>
                     <div className="insight-label">Dosage pédiatrique</div>
-                </div>
-            </div>
-
-            <div className="confidence-bar">
-                <div className="confidence-label">
-                    <span>Confiance globale</span>
-                    <span>{confidencePercent}%</span>
-                </div>
-                <div className="confidence-track">
-                    <div
-                        className="confidence-fill"
-                        style={{ width: `${confidencePercent}%` }}
-                    />
                 </div>
             </div>
 

@@ -84,7 +84,7 @@ function TextInput({ onAnalyze, isLoading, apiBase }) {
                         className="text-area"
                         value={text}
                         onChange={(e) => setText(e.target.value)}
-                        placeholder={`Collez ici le texte OCR de l’emballage du médicament…
+                        placeholder={`Collez ici le texte de l’emballage du médicament…
 
 Exemple :
 DOLIPRANE 500 mg comprimé

@@ -45,6 +45,45 @@ PharmaVision-AI est une application web qui aide à lire et analyser les emballa
 
 ## Installation
 
+### Démarrer l’application avec Docker
+
+Après avoir démarré Docker Desktop, lancez depuis le dossier du projet :
+
+```bash
+docker compose up -d --build db safety-service api frontend
+```
+
+Ouvrez ensuite <http://localhost:8080>. L’API est aussi disponible sur
+<http://localhost:18000/docs>. Le frontend, l’API, le service de sécurité et
+PostgreSQL fonctionnent dans des conteneurs séparés ; la base conserve ses
+données dans le volume Docker `medcover_postgres_data`.
+
+Le fichier `backend/.env`, s’il existe, est lu au démarrage de l’API pour les
+clés externes et le secret de session, sans être intégré aux images. Les
+adresses PostgreSQL et du service de sécurité sont adaptées automatiquement au
+réseau Docker. Sans clés externes, les fonctions de lecture d’image ou d’IA
+qui en dépendent peuvent être indisponibles. Le modèle MLOps local, lorsqu’il
+existe dans `backend/ml/artifacts`, est accessible en lecture seule ; son
+entraînement utilise toujours l’environnement Python de développement.
+
+Les ports Docker sont limités à la machine locale. Cette configuration utilise
+des identifiants de base de données de développement et ne convient pas à un
+déploiement public ou à de vraies données de santé sans sécurisation et
+validation complémentaires. Un conteneur PostgreSQL créé avant cette
+configuration peut encore utiliser son ancien port sur toutes les interfaces :
+vérifiez `docker compose ps`. La nouvelle restriction de port ne s’applique à
+un conteneur existant qu’après sa recréation ; celle-ci interrompt temporairement
+les connexions à la base. Ne supprimez pas le volume de données.
+
+Pour arrêter ces services sans supprimer les données (la base est aussi
+partagée avec l’éventuelle application lancée hors Docker) :
+
+```bash
+docker compose stop frontend api safety-service db
+```
+
+### Installation sans conteneur pour le frontend et l’API
+
 Depuis le dossier du projet :
 
 ```bash
@@ -95,9 +134,10 @@ docker compose up -d mlflow prometheus grafana
 - Grafana : http://localhost:3000 (identifiants par défaut : `admin` / `admin`)
 - Métriques FastAPI : http://localhost:8000/metrics
 
-Prometheus est configuré pour joindre une API backend lancée sur la machine
-hôte. Sous Linux, remplacez `host.docker.internal:8000` dans
-`monitoring/prometheus.yml` par l'adresse accessible de votre machine.
+Prometheus collecte les métriques auprès de l’API Docker à l’adresse interne
+`api:8000`. Démarrez donc aussi le service `api`. Si vous exécutez l’API hors
+Docker, adaptez la cible dans `monitoring/prometheus.yml` à son adresse accessible
+depuis le conteneur Prometheus.
 
 Pour analyser une dérive de données avec Evidently :
 

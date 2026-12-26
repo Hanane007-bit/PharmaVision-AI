@@ -13,7 +13,7 @@ import csv
 import io
 import json
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 import logging
 import os
 from typing import Optional
@@ -45,14 +45,15 @@ from .models import (
     MedicationCreate,
     MedicationResponse,
     MedicationUpdate,
-    RegisterRequest, LoginRequest, UserResponse, AuthResponse, HealthProfilePayload,
+    RegisterRequest, LoginRequest, UserResponse, AuthResponse, HealthProfilePayload, HealthProfileResponse,
     AdminUserResponse, AdminUserUpdate, AdminPasswordReset, PasswordChangeRequest, ReminderPayload, ReminderResponse,
-    PrescriptionAnalyzeRequest, PrescriptionResponse, ActiveTreatmentPayload,
+    PrescriptionAnalyzeRequest, PrescriptionResponse, PrescriptionItemCorrection, ActiveTreatmentPayload,
     ActiveTreatmentResponse, TreatmentStatusPayload,
-    SafetyCheckRequest, SafetyCheckResponse, PreventionResponse,
+    SafetyCheckRequest, SafetyCheckResponse, SafetyAlert, PreventionResponse,
     RiskPredictionRequest, RiskPredictionResponse,
+    DoctorPatientCreate,
 )
-from database import AnalysisEvent, AuditLog, Medication, MedicationReminder, User, HealthProfile, Prescription, ActiveTreatment, get_db, make_product_key
+from database import AnalysisEvent, AuditLog, DoctorPatient, Medication, MedicationReminder, User, HealthProfile, Prescription, ActiveTreatment, get_db, make_product_key
 from auth import create_token, hash_password, read_token, verify_password
 from safety_client import call_safety_service
 
@@ -75,9 +76,9 @@ router = APIRouter()
 def get_current_user(authorization: Optional[str] = Header(default=None), db: Session = Depends(get_db)) -> User:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Authentication required")
-    user_id = read_token(authorization.removeprefix("Bearer ").strip())
-    user = db.get(User, user_id) if user_id else None
-    if not user or not user.is_active:
+    session = read_token(authorization.removeprefix("Bearer ").strip())
+    user = db.get(User, session[0]) if session else None
+    if not user or not user.is_active or user.session_version != session[1]:
         raise HTTPException(status_code=401, detail="Invalid or expired session")
     return user
 
@@ -86,9 +87,9 @@ def get_optional_user(authorization: Optional[str] = Header(default=None), db: S
     """Associate public analyses with a signed-in account when a valid token is present."""
     if not authorization or not authorization.startswith("Bearer "):
         return None
-    user_id = read_token(authorization.removeprefix("Bearer ").strip())
-    user = db.get(User, user_id) if user_id else None
-    return user if user and user.is_active else None
+    session = read_token(authorization.removeprefix("Bearer ").strip())
+    user = db.get(User, session[0]) if session else None
+    return user if user and user.is_active and user.session_version == session[1] else None
 
 
 def public_user(user: User) -> dict:
@@ -107,6 +108,47 @@ def require_catalogue_admin(user: User = Depends(get_current_user)) -> User:
     if user.role != "admin":
         raise HTTPException(status_code=403, detail="Administrator role required")
     return user
+
+
+def require_doctor(user: User = Depends(get_current_user)) -> User:
+    if user.role != "doctor":
+        raise HTTPException(status_code=403, detail="Accès réservé aux médecins")
+    return user
+
+
+def doctor_patient_data(patient: DoctorPatient) -> dict:
+    return {"id": patient.id, "full_name": patient.full_name, "birth_date": patient.birth_date,
+            "cin": patient.cin, "phone": patient.phone, **{field: getattr(patient, field) for field in (
+                "last_name", "first_name", "sex", "email", "city", "address", "coverage", "insurance_number",
+                "blood_group", "emergency_name", "emergency_relationship", "emergency_phone")}}
+
+
+@router.get("/doctor/patients")
+def list_doctor_patients(doctor: User = Depends(require_doctor), db: Session = Depends(get_db)):
+    patients = db.scalars(select(DoctorPatient).where(DoctorPatient.doctor_id == doctor.id).order_by(DoctorPatient.full_name, DoctorPatient.id)).all()
+    return [doctor_patient_data(patient) for patient in patients]
+
+
+@router.post("/doctor/patients", status_code=status.HTTP_201_CREATED)
+def create_doctor_patient(payload: DoctorPatientCreate, doctor: User = Depends(require_doctor), db: Session = Depends(get_db)):
+    if not all(value.strip() for value in (payload.last_name, payload.first_name, payload.cin, payload.phone)):
+        raise HTTPException(status_code=422, detail="Le nom, le prénom, la CIN et le téléphone sont obligatoires.")
+    if payload.email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", payload.email.strip()):
+        raise HTTPException(status_code=422, detail="Adresse e-mail invalide.")
+    if payload.birth_date:
+        try:
+            birth_date = date.fromisoformat(payload.birth_date)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Date de naissance invalide.")
+        if birth_date > date.today():
+            raise HTTPException(status_code=422, detail="La date de naissance ne peut pas être dans le futur.")
+    values = payload.model_dump()
+    values = {key: (value.strip() or None) if isinstance(value, str) else value for key, value in values.items()}
+    patient = DoctorPatient(doctor_id=doctor.id, full_name=f"{values['last_name']} {values['first_name']}", **values)
+    db.add(patient)
+    db.commit()
+    db.refresh(patient)
+    return doctor_patient_data(patient)
 
 
 def log_admin_action(db: Session, admin: User, action: str, target: str | None = None, details: str | None = None) -> None:
@@ -158,7 +200,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     db.add(user)
     db.commit()
     db.refresh(user)
-    return {"token": create_token(user.id), "user": public_user(user)}
+    return {"token": create_token(user.id, user.session_version), "user": public_user(user)}
 
 
 @router.post("/auth/login", response_model=AuthResponse)
@@ -166,12 +208,18 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == payload.email.strip().lower()))
     if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    return {"token": create_token(user.id), "user": public_user(user)}
+    return {"token": create_token(user.id, user.session_version), "user": public_user(user)}
 
 
 @router.get("/auth/me", response_model=UserResponse)
 def me(user: User = Depends(get_current_user)):
     return public_user(user)
+
+
+@router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    user.session_version += 1
+    db.commit()
 
 
 @router.get("/admin/dashboard")
@@ -212,6 +260,8 @@ def admin_update_user(
         raise HTTPException(status_code=422, detail="No change requested")
     if user.id == admin.id and (values.get("role") != "admin" or values.get("is_active") is False):
         raise HTTPException(status_code=400, detail="You cannot remove your own administrator access")
+    if any(getattr(user, field) != value for field, value in values.items()):
+        user.session_version += 1
     for field, value in values.items():
         setattr(user, field, value)
     log_admin_action(db, admin, "mise à jour utilisateur", user.email, ", ".join(values))
@@ -228,6 +278,7 @@ def admin_reset_password(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     user.password_hash = hash_password(payload.password)
+    user.session_version += 1
     log_admin_action(db, admin, "réinitialisation du mot de passe", user.email)
     db.commit()
 
@@ -291,6 +342,7 @@ def change_password(payload: PasswordChangeRequest, user: User = Depends(get_cur
     if not verify_password(payload.current_password, user.password_hash):
         raise HTTPException(status_code=400, detail="Mot de passe actuel incorrect")
     user.password_hash = hash_password(payload.new_password)
+    user.session_version += 1
     db.commit()
 
 
@@ -335,16 +387,22 @@ def delete_reminder(reminder_id: int, user: User = Depends(get_current_user), db
     db.delete(reminder); db.commit()
 
 
-@router.get("/profile", response_model=HealthProfilePayload)
+@router.get("/profile", response_model=HealthProfileResponse)
 def get_profile(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     profile = db.scalar(select(HealthProfile).where(HealthProfile.user_id == user.id))
     return profile.as_dict() if profile else HealthProfilePayload().model_dump()
 
 
-@router.put("/profile", response_model=HealthProfilePayload)
+@router.put("/profile", response_model=HealthProfileResponse)
 def save_profile(payload: HealthProfilePayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     profile = db.scalar(select(HealthProfile).where(HealthProfile.user_id == user.id))
     values = payload.model_dump()
+    # Older clients send only the original allergy list; preserve richer details
+    # when that list is unchanged, and never silently relabel it as no allergy.
+    if profile and "allergy_status" not in payload.model_fields_set and "allergy_details" not in payload.model_fields_set and values["allergies"] == (profile.allergies or []):
+        previous = profile.as_dict()
+        values["allergy_status"] = previous["allergy_status"]
+        values["allergy_details"] = previous["allergy_details"]
     if profile is None:
         profile = HealthProfile(user_id=user.id, **values)
         db.add(profile)
@@ -374,7 +432,14 @@ async def import_prescription(payload: PrescriptionAnalyzeRequest, user: User = 
         raise HTTPException(status_code=422, detail="Ajoutez le texte de l’ordonnance ou une image lisible.")
     from nlp.prescription_parser import extract_prescription_items
     items = extract_prescription_items(text)
-    prescription = Prescription(user_id=user.id, source_type=source_type, source_text=text, extracted_items=items)
+    prescription_date = payload.prescription_date or None
+    if prescription_date:
+        try:
+            date.fromisoformat(prescription_date)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Date d’ordonnance invalide.")
+    prescription = Prescription(user_id=user.id, source_type=source_type, source_text=text, extracted_items=items,
+                                prescription_date=prescription_date, prescriber=(payload.prescriber or '').strip() or None)
     db.add(prescription)
     db.commit()
     db.refresh(prescription)
@@ -385,6 +450,24 @@ async def import_prescription(payload: PrescriptionAnalyzeRequest, user: User = 
 def list_prescriptions(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     prescriptions = db.scalars(select(Prescription).where(Prescription.user_id == user.id).order_by(Prescription.created_at.desc())).all()
     return [prescription.as_dict() for prescription in prescriptions]
+
+
+@router.put("/prescriptions/{prescription_id}/items/{item_index}", response_model=PrescriptionResponse)
+def correct_prescription_item(prescription_id: int, item_index: int, payload: PrescriptionItemCorrection,
+                              user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    prescription = db.get(Prescription, prescription_id)
+    if not prescription or prescription.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Ordonnance introuvable")
+    items = list(prescription.extracted_items or [])
+    if item_index < 0 or item_index >= len(items):
+        raise HTTPException(status_code=404, detail="Élément introuvable")
+    if not payload.name.strip():
+        raise HTTPException(status_code=422, detail="Le nom du médicament est obligatoire.")
+    items[item_index] = {**items[item_index], **payload.model_dump(), "verification_required": True}
+    prescription.extracted_items = items
+    db.commit()
+    db.refresh(prescription)
+    return prescription.as_dict()
 
 
 @router.delete("/prescriptions/{prescription_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -405,6 +488,19 @@ def list_active_treatments(include_stopped: bool = False, user: User = Depends(g
     return [treatment.as_dict() for treatment in treatments]
 
 
+@router.get("/active-treatments/review")
+def get_treatments_review(user: User = Depends(get_current_user)):
+    return {"reviewed_at": user.treatments_reviewed_at.isoformat() if user.treatments_reviewed_at else None}
+
+
+@router.post("/active-treatments/review")
+def confirm_treatments_review(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    user.treatments_reviewed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(user)
+    return {"reviewed_at": user.treatments_reviewed_at.isoformat()}
+
+
 @router.post("/active-treatments", response_model=ActiveTreatmentResponse, status_code=status.HTTP_201_CREATED)
 def add_active_treatment(payload: ActiveTreatmentPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if payload.prescription_id:
@@ -413,6 +509,7 @@ def add_active_treatment(payload: ActiveTreatmentPayload, user: User = Depends(g
             raise HTTPException(status_code=404, detail="Ordonnance introuvable")
     treatment = ActiveTreatment(user_id=user.id, status="active", **payload.model_dump())
     db.add(treatment)
+    user.treatments_reviewed_at = None
     db.commit()
     db.refresh(treatment)
     return treatment.as_dict()
@@ -424,6 +521,24 @@ def update_treatment_status(treatment_id: int, payload: TreatmentStatusPayload, 
     if not treatment or treatment.user_id != user.id:
         raise HTTPException(status_code=404, detail="Traitement introuvable")
     treatment.status = payload.status
+    user.treatments_reviewed_at = None
+    db.commit()
+    db.refresh(treatment)
+    return treatment.as_dict()
+
+
+@router.put("/active-treatments/{treatment_id}", response_model=ActiveTreatmentResponse)
+def update_active_treatment(treatment_id: int, payload: ActiveTreatmentPayload, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    treatment = db.get(ActiveTreatment, treatment_id)
+    if not treatment or treatment.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Traitement introuvable")
+    if payload.prescription_id:
+        prescription = db.get(Prescription, payload.prescription_id)
+        if not prescription or prescription.user_id != user.id:
+            raise HTTPException(status_code=404, detail="Ordonnance introuvable")
+    for field, value in payload.model_dump().items():
+        setattr(treatment, field, value)
+    user.treatments_reviewed_at = None
     db.commit()
     db.refresh(treatment)
     return treatment.as_dict()
@@ -435,6 +550,7 @@ def delete_active_treatment(treatment_id: int, user: User = Depends(get_current_
     if not treatment or treatment.user_id != user.id:
         raise HTTPException(status_code=404, detail="Traitement introuvable")
     db.delete(treatment)
+    user.treatments_reviewed_at = None
     db.commit()
 
 
@@ -446,16 +562,44 @@ def check_medication_safety(payload: SafetyCheckRequest, user: User = Depends(ge
         ActiveTreatment.user_id == user.id, ActiveTreatment.status == "active"
     )).all()
     treatment_data = [treatment.as_dict() for treatment in treatments]
-    candidate = payload.model_dump() if payload.name else None
-    safety_result = call_safety_service("/check", {
-        "profile": profile.as_dict() if profile else {},
-        "treatments": treatment_data,
-        "candidate": candidate,
-    })
+    if payload.active_ingredient and payload.active_ingredient.strip() and not (payload.name and payload.name.strip()):
+        raise HTTPException(status_code=422, detail="Indiquez aussi le nom du médicament à examiner.")
+    candidate = payload.model_dump() if payload.name and payload.name.strip() else None
+    if candidate:
+        # A commercial name may have several catalogue entries or formulations.
+        ingredients = db.scalars(select(Medication.active_ingredient).where(
+            func.lower(Medication.name) == payload.name.strip().lower()
+        )).all()
+        candidate["active_ingredient"] = ", ".join(filter(None, [
+            candidate.get("active_ingredient"), *ingredients
+        ]))
+    missing = ["Les règles disponibles ne couvrent pas toutes les allergies ni les interactions : cette recherche reste toujours incomplète."]
+    profile_data = profile.as_dict() if profile else {}
+    if profile_data.get("allergy_status") not in {"declared", "none_known"}:
+        missing.append("Les allergies ne sont pas renseignées ou leur statut est inconnu.")
+    if profile_data.get("current_treatments"):
+        missing.append("D’anciennes saisies du dossier ne sont pas incluses dans la liste active ; vérifiez-les dans Traitements.")
+    missing_ingredients = [item.get("name") or "Produit sans nom" for item in treatment_data + ([candidate] if candidate else []) if not (item.get("active_ingredient") or "").strip()]
+    if missing_ingredients:
+        missing.append("Substance active non renseignée pour : " + ", ".join(missing_ingredients) + ". Les règles qui en dépendent peuvent manquer des alertes.")
+    checked = len(treatment_data) + (1 if candidate else 0)
+    alerts = []
+    if checked:
+        safety_result = call_safety_service("/check", {"profile": profile_data, "treatments": treatment_data, "candidate": candidate})
+        if not isinstance(safety_result, dict) or not isinstance(safety_result.get("alerts"), list):
+            raise HTTPException(status_code=503, detail="Vérification impossible : réponse du service de sécurité invalide.")
+        try:
+            alerts = [SafetyAlert.model_validate(item) for item in safety_result["alerts"]]
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=503, detail="Vérification impossible : alertes du service de sécurité invalides.")
+    else:
+        missing.append("Aucun traitement actif ni médicament à examiner n’a été renseigné.")
     return {
-        "alerts": safety_result.get("alerts", []),
-        "checked_treatments": len(treatment_data) + (1 if candidate else 0),
-        "disclaimer": "Alertes potentielles à vérifier avec un pharmacien ou un médecin. Ne commencez, n’arrêtez ou ne modifiez jamais un traitement sur cette seule base.",
+        "alerts": alerts,
+        "checked_treatments": checked,
+        "check_status": "incomplete" if checked else "impossible",
+        "missing_information": missing,
+        "disclaimer": "Vérification limitée : les interactions et allergies ne sont pas toutes couvertes. Une absence d’alerte ne garantit pas l’absence de risque. Demandez conseil à un médecin ou un pharmacien. Ne commencez, n’arrêtez ou ne modifiez jamais un traitement sur cette seule base.",
     }
 
 
@@ -490,22 +634,25 @@ def personalized_prevention(user: User = Depends(get_current_user), db: Session 
             age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
     except ValueError:
         pass
-    family = " ".join(profile.family_history or []).lower()
-    chronic = " ".join(profile.chronic_conditions or []).lower()
+    family = profile.family_history or []
+    chronic = profile.chronic_conditions or []
     points = []
     categories = [
         (("diab",), "Antécédent de diabète déclaré", "Parlez à un professionnel d’un suivi préventif adapté et des habitudes favorables à la santé."),
         (("hypertension", "cardiaque", "cardio", "infarctus", "avc"), "Antécédent cardiovasculaire déclaré", "Discutez d’un bilan préventif adapté avec un professionnel de santé."),
-        (("cancer", "tumeur"), "Antécédent de cancer déclaré", "Un professionnel peut préciser si un suivi ou un conseil génétique est pertinent selon votre histoire familiale."),
+        (("cancer", "tumeur"), "Cancer ou tumeur mentionné dans le dossier", "Discutez de vos antécédents et du suivi adapté à votre situation avec un professionnel de santé."),
         (("asthme", "respiratoire", "poumon"), "Antécédent respiratoire déclaré", "Discutez des mesures de prévention et des symptômes qui doivent motiver une consultation."),
     ]
     for keywords, title, action in categories:
-        if any(keyword in family or keyword in chronic for keyword in keywords):
-            points.append({"title": title, "action": action})
+        matched_family = [value for value in family if any(keyword in value.lower() for keyword in keywords)]
+        matched_chronic = [value for value in chronic if any(keyword in value.lower() for keyword in keywords)]
+        basis = (["Antécédent familial déclaré : " + ", ".join(matched_family)] if matched_family else []) + (["Maladie chronique déclarée : " + ", ".join(matched_chronic)] if matched_chronic else [])
+        if basis:
+            points.append({"title": title, "action": action, "based_on": " ; ".join(basis)})
     if age is not None and age >= 40:
-        points.append({"title": "Suivi préventif à revoir régulièrement", "action": "Votre âge est une occasion de faire le point avec un professionnel sur les examens préventifs adaptés à votre situation."})
+        points.append({"title": "Suivi préventif à revoir régulièrement", "action": "Votre âge est une occasion de faire le point avec un professionnel sur les examens préventifs adaptés à votre situation.", "based_on": f"Âge calculé à partir de la date de naissance déclarée : {age} ans."})
     if profile.biological_sex:
-        points.append({"title": "Prévention adaptée à votre situation", "action": "Le sexe biologique, l’âge et les antécédents peuvent influencer les sujets de prévention à discuter avec un professionnel."})
+        points.append({"title": "Prévention adaptée à votre situation", "action": "Le sexe biologique, l’âge et les antécédents peuvent influencer les sujets de prévention à discuter avec un professionnel.", "based_on": "Sexe biologique renseigné dans le dossier."})
     return {
         "age": age, "points": points, "profile_complete": bool(profile.birth_date or profile.family_history or profile.chronic_conditions),
         "disclaimer": "Ces repères sont informatifs : ils ne prédisent ni ne diagnostiquent une maladie. Seul un professionnel de santé peut évaluer votre situation et recommander un dépistage.",
@@ -535,7 +682,7 @@ def personalized_safety_summary(user: User = Depends(get_current_user), db: Sess
         "factors": factors,
         "message": (
             "Certains éléments de votre dossier méritent une vérification avec un pharmacien avant tout changement de traitement."
-            if factors else "Aucun élément de vigilance supplémentaire n’a été repéré à partir des informations déclarées."
+            if factors else "Les informations déclarées ne permettent pas d’exclure un risque. Discutez de vos traitements avec un médecin ou un pharmacien."
         ),
         "disclaimer": "Ce repère ne constitue pas un diagnostic et ne remplace pas l’analyse d’un professionnel de santé.",
     }
@@ -943,7 +1090,7 @@ async def recognize_medical_product(
                 'source': vision_result.get('source', 'groq_vision'),
                 'product': product,
                 'closest_medical_match': closest_match,
-                'confidence': {'overall': vision_result.get('confidence', 0.0)},
+                'confidence': {'overall': None},
                 'vision_text': vision_result.get('visible_text', ''),
             }
             if closest_match and closest_match.get('detailed_info'):
@@ -987,7 +1134,7 @@ async def recognize_medical_product(
                 'source': 'ocr_fallback',
                 'ocr_result': {
                     'text': extracted_text,
-                    'confidence': ocr_result.get('confidence', 0),
+                    'confidence': ocr_result.get('confidence'),
                 }
             }
         
@@ -1036,11 +1183,11 @@ async def recognize_medical_product(
             'closest_medical_match': closest_match,
             'ocr_result': {
                 'text': extracted_text,
-                'confidence': ocr_result.get('confidence', 0),
+                'confidence': ocr_result.get('confidence'),
                 'word_count': ocr_result.get('word_count', 0),
             },
             'confidence': {
-                'overall': ocr_result.get('confidence', 0) / 100.0 if ocr_result.get('confidence') else 0.7
+                'overall': None
             }
         }
         

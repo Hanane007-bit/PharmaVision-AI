@@ -36,13 +36,13 @@ def _secret() -> bytes:
     return secret.encode()
 
 
-def create_token(user_id: int) -> str:
-    payload = base64.urlsafe_b64encode(json.dumps({"sub": user_id, "exp": int(time.time()) + 86_400}).encode()).rstrip(b"=")
+def create_token(user_id: int, session_version: int = 0) -> str:
+    payload = base64.urlsafe_b64encode(json.dumps({"sub": user_id, "version": session_version, "exp": int(time.time()) + 86_400}).encode()).rstrip(b"=")
     signature = hmac.new(_secret(), payload, hashlib.sha256).digest()
     return f"{payload.decode()}.{base64.urlsafe_b64encode(signature).decode().rstrip('=')}"
 
 
-def read_token(token: str) -> int | None:
+def read_token(token: str) -> tuple[int, int] | None:
     try:
         payload_part, signature_part = token.split(".", 1)
         expected = hmac.new(_secret(), payload_part.encode(), hashlib.sha256).digest()
@@ -50,6 +50,6 @@ def read_token(token: str) -> int | None:
         if not hmac.compare_digest(expected, signature):
             return None
         payload = json.loads(base64.urlsafe_b64decode(payload_part + "=" * (-len(payload_part) % 4)))
-        return int(payload["sub"]) if payload["exp"] > time.time() else None
+        return (int(payload["sub"]), int(payload.get("version", 0))) if payload["exp"] > time.time() else None
     except (ValueError, KeyError, TypeError, json.JSONDecodeError):
         return None

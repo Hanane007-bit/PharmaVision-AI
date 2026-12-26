@@ -21,8 +21,10 @@ function EntityHighlighter({ text, entities }) {
         const allEntities = []
 
         for (const [type, data] of Object.entries(entities.by_type)) {
+            if (!entityTypes[type]) continue
             if (data.values) {
                 for (const value of data.values) {
+                    if (typeof value !== 'string' || !value) continue
                     // Find all occurrences of this value in the text
                     let startIndex = 0
                     const valueLower = value.toLowerCase()
@@ -73,9 +75,7 @@ function EntityHighlighter({ text, entities }) {
             }
 
             // Add highlighted entity
-            parts.push(
-                `<span class="entity-highlight entity-${entity.type}">${entity.value}</span>`
-            )
+            parts.push(<span key={`${entity.start}-${entity.end}`} className={`entity-highlight entity-${entity.type}`}>{entity.value}</span>)
 
             lastIndex = entity.end
         }
@@ -85,7 +85,7 @@ function EntityHighlighter({ text, entities }) {
             parts.push(text.substring(lastIndex))
         }
 
-        return parts.join('')
+        return parts
     }
 
     // Get unique legend items
@@ -111,7 +111,7 @@ function EntityHighlighter({ text, entities }) {
     return (
         <section className="entity-highlighter">
             <div className="highlighter-header">
-                <h3 className="highlighter-title">📝 Texte analysé et entités détectées</h3>
+                <h3 className="highlighter-title">📝 Texte analysé et informations repérées</h3>
 
                 <div className="entity-legend">
                     {getLegendItems().map((item, index) => (
@@ -123,10 +123,7 @@ function EntityHighlighter({ text, entities }) {
                 </div>
             </div>
 
-            <div
-                className="highlighted-text"
-                dangerouslySetInnerHTML={{ __html: getHighlightedText() }}
-            />
+            <div className="highlighted-text">{getHighlightedText()}</div>
         </section>
     )
 }

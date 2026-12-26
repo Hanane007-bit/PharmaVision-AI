@@ -63,27 +63,26 @@ function AdminPanel({ apiBase, currentUser }) {
 
   if (loading) return <section className="admin-page"><p>Chargement de l’administration…</p></section>
   const cards = dashboard ? [
-    ['Utilisateurs', dashboard.users, `${dashboard.active_users} actifs`],
-    ['Médicaments', dashboard.medications, 'catalogue'],
-    ['Ordonnances', dashboard.prescriptions, 'importées'],
-    ['Analyses', dashboard.analyses, 'enregistrées'],
+    ['Utilisateurs', dashboard.users, `${dashboard.active_users} actifs`, '♙'],
+    ['Médicaments', dashboard.medications, 'Dans le catalogue', '✚'],
+    ['Ordonnances', dashboard.prescriptions, 'Importées', '▤'],
+    ['Analyses', dashboard.analyses, 'Enregistrées', '◫'],
   ] : []
 
   return <section className="admin-page">
-    <div className="admin-heading"><p className="eyebrow">Espace réservé</p><h2>Administration</h2><p>Gestion opérationnelle de PharmaVision-AI.</p></div>
+    <div className="admin-heading"><p className="eyebrow">Espace administrateur</p><h2>Bonjour {currentUser?.full_name || ''} <span>✦</span></h2><p>Retrouvez les informations et outils de gestion de votre plateforme.</p></div>
     {message && <p className="admin-message">{message}</p>}
-    <section className="admin-stats">{cards.map(([label, value, detail]) => <article key={label}><span>{label}</span><strong>{value}</strong><small>{detail}</small></article>)}</section>
+    <section className="admin-stats" aria-label="Vue d’ensemble">{cards.map(([label, value, detail, icon]) => <article key={label}><div className="admin-stat-heading"><span>{label}</span><span className="admin-stat-icon" aria-hidden="true">{icon}</span></div><strong>{value}</strong><small>{detail}</small></article>)}</section>
 
     <section className="admin-section">
       <div className="admin-section-heading"><div><h3>Utilisateurs</h3><p>Gérez les rôles et l’accès à la plateforme.</p></div><button className="catalogue-edit" onClick={load}>Actualiser</button></div>
-      <input className="admin-search" value={userSearch} onChange={event => { setUserSearch(event.target.value); setUserOffset(0) }} placeholder="Rechercher un nom ou un e-mail" />
+      <input className="admin-search" aria-label="Rechercher un utilisateur par nom ou adresse e-mail" value={userSearch} onChange={event => { setUserSearch(event.target.value); setUserOffset(0) }} placeholder="Rechercher un nom ou un e-mail" />
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Nom</th><th>E-mail</th><th>Rôle</th><th>État</th><th>Actions</th></tr></thead><tbody>
-        {users.map(user => <tr key={user.id}><td>{user.full_name}</td><td>{user.email}</td><td><span className={`role-badge ${user.role}`}>{user.role === 'admin' ? 'Administrateur' : 'Utilisateur'}</span></td><td><span className={user.is_active ? 'status-active' : 'status-disabled'}>{user.is_active ? 'Actif' : 'Désactivé'}</span></td><td className="admin-actions">
-          <button disabled={user.id === currentUser.id} onClick={() => updateUser(user, { role: user.role === 'admin' ? 'user' : 'admin' })}>{user.role === 'admin' ? 'Retirer admin' : 'Rendre admin'}</button>
+        {users.map(user => <tr key={user.id}><td>{user.full_name}</td><td>{user.email}</td><td><select aria-label={`Rôle de ${user.full_name}`} value={user.role} disabled={user.id === currentUser.id} onChange={event => updateUser(user, { role: event.target.value })}><option value="user">Patient</option><option value="doctor">Médecin</option><option value="admin">Administrateur</option></select></td><td><span className={user.is_active ? 'status-active' : 'status-disabled'}>{user.is_active ? 'Actif' : 'Désactivé'}</span></td><td className="admin-actions">
           <button disabled={user.id === currentUser.id} onClick={() => updateUser(user, { is_active: !user.is_active })}>{user.is_active ? 'Désactiver' : 'Réactiver'}</button>
           <button onClick={() => resetPassword(user)}>Mot de passe</button><button disabled={user.id === currentUser.id} onClick={() => deleteUser(user)}>Supprimer</button>
         </td></tr>)}
-      </tbody></table></div><div className="admin-pagination"><span>{userTotal} compte(s)</span><button disabled={userOffset === 0} onClick={() => setUserOffset(offset => Math.max(0, offset - 10))}>Précédent</button><button disabled={userOffset + 10 >= userTotal} onClick={() => setUserOffset(offset => offset + 10)}>Suivant</button></div>
+      </tbody></table>{users.length === 0 && <p className="admin-empty admin-no-users">Aucun utilisateur trouvé.</p>}</div><div className="admin-pagination"><span>{userTotal} compte(s)</span><button disabled={userOffset === 0} onClick={() => setUserOffset(offset => Math.max(0, offset - 10))}>Précédent</button><button disabled={userOffset + 10 >= userTotal} onClick={() => setUserOffset(offset => offset + 10)}>Suivant</button></div>
     </section>
 
     <div className="admin-bottom-grid">

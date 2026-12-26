@@ -1,10 +1,9 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 
-const getQualityMessage = (wordCount, confidence) => {
-    if (wordCount >= 15 && confidence >= 0.4) return '✅ Prêt à capturer !'
+const getQualityMessage = (wordCount) => {
+    if (wordCount >= 15) return 'Texte détecté. Vérifiez les informations après capture.'
     if (wordCount < 8) return 'Rapprochez-vous du texte'
-    if (confidence < 0.3) return 'Améliorez l’éclairage ou la mise au point'
-    return 'Qualité en amélioration…'
+    return 'Améliorez l’éclairage ou la mise au point'
 }
 
 function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase = '/api' }) {
@@ -27,7 +26,6 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
 
     // Minimum requirements for auto-capture
     const MIN_WORDS_REQUIRED = 15
-    const MIN_CONFIDENCE = 0.4
     const SCAN_INTERVAL_MS = 1500
 
     const startCamera = useCallback(async () => {
@@ -354,7 +352,6 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
 
             let medicalDetected = false
             let detectedName = null
-            let matchConfidence = 0
 
             // Use cloud OCR for live detection.
             if (!medicalDetected) {
@@ -370,30 +367,27 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
 
                     if (ocrResult) {
                         const wordCount = ocrResult.word_count || 0
-                        const confidence = ocrResult.confidence || 0
                         const extractedText = ocrResult.text || ''
 
                         // Check if medical name is detected in OCR text
                         if (containsMedicalNameRef.current?.(extractedText)) {
                             medicalDetected = true
                             detectedName = 'Emballage de médicament détecté'
-                            matchConfidence = confidence
                         }
 
                         let quality = 'poor'
-                        if (medicalDetected || (wordCount >= MIN_WORDS_REQUIRED && confidence >= MIN_CONFIDENCE)) {
+                        if (medicalDetected || wordCount >= MIN_WORDS_REQUIRED) {
                             quality = 'good'
-                        } else if (wordCount >= 8 || confidence >= 0.3) {
+                        } else if (wordCount >= 8) {
                             quality = 'fair'
                         }
 
                         setScanStatus({
                             detected: wordCount,
-                            confidence: Math.round(confidence * 100),
                             quality,
                             message: medicalDetected 
                                 ? `✅ ${detectedName} !`
-                                : getQualityMessage(wordCount, confidence),
+                                : getQualityMessage(wordCount),
                             medicalDetected,
                             detectedName
                         })
@@ -401,7 +395,7 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                 } else {
                     if (response.status === 503) {
                         setAutoScan(false)
-                        setError('OCR indisponible : configurez OCR_SPACE_API_KEY avant d’activer le scan automatique.')
+                        setError('La lecture automatique est indisponible. Réessayez plus tard ou saisissez le texte.')
                     }
                     setScanStatus({ 
                         detected: 0, 
@@ -415,7 +409,6 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                 // Image matching succeeded
                 setScanStatus({
                     detected: 0,
-                    confidence: Math.round(matchConfidence * 100),
                     quality: 'good',
                     message: `✅ ${detectedName} !`,
                     medicalDetected: true,
@@ -522,17 +515,18 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
             <div className="camera-header">
                 <h3>📷 Analyse par caméra</h3>
                 <p>Pointez la caméra vers l’emballage du médicament</p>
+                <p>Les images sont envoyées à un service externe pour être analysées. Vérifiez le résultat avec l’emballage.</p>
                 <div className="mode-toggle">
                     <button
                         className={`mode-btn ${visionMode ? 'active' : ''}`}
                         onClick={toggleVisionMode}
-                        title="L’IA analyse l’image capturée"
+                        title="Changer le type de lecture"
                     >
-                        {visionMode ? '🧠 Vision IA' : '📝 Mode OCR'}
+                        {visionMode ? '📦 Identifier l’emballage' : '📝 Lire le texte'}
                     </button>
                     <span className="mode-info">
                         {visionMode
-                            ? '☁️ L’IA analyse l’image capturée'
+                            ? 'Recherche les informations visibles sur l’emballage'
                             : '📄 Extrait le texte puis l’analyse'}
                     </span>
                 </div>
@@ -576,17 +570,11 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                             {scanStatus.medicalDetected ? (
                                 <>
                                     <span className="scan-medical-name">📦 {scanStatus.detectedName || 'Emballage médical'}</span>
-                                    {scanStatus.confidence > 0 && (
-                                        <span className="scan-confidence">{scanStatus.confidence} % de correspondance</span>
-                                    )}
                                     <span className="scan-message">{scanStatus.message}</span>
                                 </>
                             ) : (
                                 <>
                                     <span className="scan-words">{scanStatus.detected} mots détectés</span>
-                                    {scanStatus.confidence > 0 && (
-                                        <span className="scan-confidence">confiance {scanStatus.confidence} %</span>
-                                    )}
                                     <span className="scan-message">{scanStatus.message}</span>
                                 </>
                             )}
@@ -653,9 +641,9 @@ function CameraCapture({ onImageCapture, onVisionRecognize, isLoading, apiBase =
                 <p><strong>💡 Scan automatique :</strong></p>
                 <ul>
                     <li>Activez-le pour capturer automatiquement un emballage reconnu.</li>
-                    <li>La détection utilise l’OCR et l’analyse complète utilise l’IA.</li>
+                    <li>Vérifiez toujours les informations affichées avec l’emballage et un professionnel de santé.</li>
                     <li>💊 indique qu’un emballage médical a été détecté.</li>
-                    <li>✅ indique une qualité de texte suffisante.</li>
+                    <li>Le texte détecté peut contenir des erreurs, même lorsque plusieurs mots sont visibles.</li>
                     <li>Gardez le téléphone stable pendant la détection.</li>
                 </ul>
             </div>

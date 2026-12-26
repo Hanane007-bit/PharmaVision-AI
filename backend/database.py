@@ -104,8 +104,35 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20), default="user", server_default="user", index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", index=True)
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    treatments_reviewed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class DoctorPatient(Base):
+    """Patient record owned by a doctor, independent of application accounts."""
+    __tablename__ = "doctor_patients"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    doctor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    full_name: Mapped[str] = mapped_column(String(120))
+    birth_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    cin: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    last_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    first_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    sex: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    coverage: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    insurance_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    blood_group: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    emergency_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    emergency_relationship: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    emergency_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class HealthProfile(Base):
@@ -119,6 +146,8 @@ class HealthProfile(Base):
     weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
     height_cm: Mapped[float | None] = mapped_column(Float, nullable=True)
     allergies: Mapped[list] = mapped_column(JSON, default=list)
+    allergy_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    allergy_details: Mapped[list | None] = mapped_column(JSON, nullable=True)
     medical_history: Mapped[list] = mapped_column(JSON, default=list)
     family_history: Mapped[list] = mapped_column(JSON, default=list)
     chronic_conditions: Mapped[list] = mapped_column(JSON, default=list)
@@ -135,6 +164,10 @@ class HealthProfile(Base):
             "weight_kg": self.weight_kg,
             "height_cm": self.height_cm,
             "allergies": self.allergies or [],
+            "allergy_status": self.allergy_status or ("declared" if self.allergies else "unreported"),
+            "allergy_details": self.allergy_details or [
+                {"substance": value, "reaction": "", "approximate_date": ""} for value in (self.allergies or [])
+            ],
             "medical_history": self.medical_history or [],
             "family_history": self.family_history or [],
             "chronic_conditions": self.chronic_conditions or [],
@@ -142,6 +175,7 @@ class HealthProfile(Base):
             "pregnancy_or_breastfeeding": self.pregnancy_or_breastfeeding,
             "kidney_impairment": self.kidney_impairment,
             "liver_impairment": self.liver_impairment,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
 
 
@@ -154,6 +188,8 @@ class Prescription(Base):
     source_type: Mapped[str] = mapped_column(String(20), default="text")
     source_text: Mapped[str] = mapped_column(Text)
     extracted_items: Mapped[list] = mapped_column(JSON, default=list)
+    prescription_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    prescriber: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     def as_dict(self) -> dict:
@@ -162,6 +198,8 @@ class Prescription(Base):
             "source_type": self.source_type,
             "source_text": self.source_text,
             "items": self.extracted_items or [],
+            "prescription_date": self.prescription_date,
+            "prescriber": self.prescriber,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
@@ -177,17 +215,25 @@ class ActiveTreatment(Base):
     active_ingredient: Mapped[str | None] = mapped_column(String(255), nullable=True)
     dosage: Mapped[str | None] = mapped_column(String(120), nullable=True)
     frequency: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    quantity: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    administration_route: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    treatment_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    as_needed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     end_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True, server_default=func.now(), onupdate=func.now())
 
     def as_dict(self) -> dict:
-        return {field: getattr(self, field) for field in (
+        result = {field: getattr(self, field) for field in (
             "id", "prescription_id", "name", "active_ingredient", "dosage", "frequency",
-            "start_date", "end_date", "notes", "status",
+            "quantity", "administration_route", "reason", "treatment_type", "as_needed", "start_date", "end_date", "notes", "status",
         )}
+        result["updated_at"] = self.updated_at.isoformat() if self.updated_at else None
+        return result
 
 
 class AnalysisEvent(Base):
@@ -324,6 +370,12 @@ def migrate_users_schema() -> None:
                 "ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE"
             ))
             connection.execute(text("CREATE INDEX IF NOT EXISTS ix_users_is_active ON users (is_active)"))
+    if "session_version" not in columns:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0"))
+    if "treatments_reviewed_at" not in columns:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE users ADD COLUMN treatments_reviewed_at TIMESTAMP WITH TIME ZONE"))
 
 
 def migrate_health_profiles_schema() -> None:
@@ -334,6 +386,11 @@ def migrate_health_profiles_schema() -> None:
     if "family_history" not in columns:
         with engine.begin() as connection:
             connection.execute(text("ALTER TABLE health_profiles ADD COLUMN family_history JSON NOT NULL DEFAULT '[]'::json"))
+    with engine.begin() as connection:
+        if "allergy_status" not in columns:
+            connection.execute(text("ALTER TABLE health_profiles ADD COLUMN allergy_status VARCHAR(20)"))
+        if "allergy_details" not in columns:
+            connection.execute(text("ALTER TABLE health_profiles ADD COLUMN allergy_details JSON"))
 
 
 def migrate_analysis_events_schema() -> None:
@@ -349,12 +406,52 @@ def migrate_analysis_events_schema() -> None:
             connection.execute(text("CREATE INDEX IF NOT EXISTS ix_analysis_events_user_id ON analysis_events (user_id)"))
 
 
+def migrate_active_treatments_schema() -> None:
+    if engine.dialect.name != "postgresql" or "active_treatments" not in inspect(engine).get_table_names():
+        return
+    columns = {column["name"] for column in inspect(engine).get_columns("active_treatments")}
+    fields = {"quantity": "VARCHAR(120)", "administration_route": "VARCHAR(120)", "reason": "VARCHAR(500)", "treatment_type": "VARCHAR(30)", "as_needed": "BOOLEAN", "updated_at": "TIMESTAMP WITH TIME ZONE"}
+    with engine.begin() as connection:
+        for name, sql_type in fields.items():
+            if name not in columns:
+                connection.execute(text(f"ALTER TABLE active_treatments ADD COLUMN {name} {sql_type}"))
+        if "updated_at" not in columns:
+            connection.execute(text("ALTER TABLE active_treatments ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP"))
+
+
+def migrate_prescriptions_schema() -> None:
+    if engine.dialect.name != "postgresql" or "prescriptions" not in inspect(engine).get_table_names():
+        return
+    columns = {column["name"] for column in inspect(engine).get_columns("prescriptions")}
+    with engine.begin() as connection:
+        if "prescription_date" not in columns:
+            connection.execute(text("ALTER TABLE prescriptions ADD COLUMN prescription_date VARCHAR(10)"))
+        if "prescriber" not in columns:
+            connection.execute(text("ALTER TABLE prescriptions ADD COLUMN prescriber VARCHAR(255)"))
+
+
+def migrate_doctor_patients_schema() -> None:
+    if engine.dialect.name != "postgresql":
+        return
+    columns = {column["name"] for column in inspect(engine).get_columns("doctor_patients")}
+    fields = {"last_name": 60, "first_name": 60, "sex": 20, "email": 254, "city": 120,
+              "address": 255, "coverage": 100, "insurance_number": 100, "blood_group": 10,
+              "emergency_name": 120, "emergency_relationship": 80, "emergency_phone": 40}
+    with engine.begin() as connection:
+        for name, length in fields.items():
+            if name not in columns:
+                connection.execute(text(f"ALTER TABLE doctor_patients ADD COLUMN {name} VARCHAR({length})"))
+
+
 def initialize_database() -> int:
     """Create or upgrade schema and perform the one-time legacy data import."""
     Base.metadata.create_all(bind=engine)
     migrate_medications_schema()
     migrate_users_schema()
     migrate_health_profiles_schema()
+    migrate_active_treatments_schema()
+    migrate_prescriptions_schema()
     migrate_analysis_events_schema()
+    migrate_doctor_patients_schema()
     with SessionLocal() as db:
         return seed_medications(db)

@@ -139,14 +139,10 @@ class OCRProcessor:
                 if parsed_results:
                     extracted_text = parsed_results[0].get('ParsedText', '').strip()
                     
-                    # Calculate confidence (OCR.space doesn't provide per-word confidence)
-                    # Use a heuristic based on text length and exit code
-                    confidence = 0.85 if extracted_text else 0.0
-                    
                     return {
                         'success': True,
                         'text': extracted_text,
-                        'confidence': confidence,
+                        'confidence': None,  # OCR.space does not provide a validated confidence score.
                         'word_count': len(extracted_text.split()),
                         'source': 'ocr_space',
                     }
