@@ -207,8 +207,8 @@ function App() {
               <button className={activePage === 'risk' ? 'active' : ''} onClick={() => setActivePage('risk')}>Priorisation ML</button>
               </> : <>
               <button className={activePage === 'dashboard' ? 'active' : ''} onClick={() => setActivePage('dashboard')}>Tableau de bord</button>
-              <button className={activePage === 'analyze' ? 'active' : ''} onClick={() => setActivePage('analyze')}>Analyse</button>
-              <button className={activePage === 'analysis-history' ? 'active' : ''} onClick={() => setActivePage('analysis-history')}>Mes analyses</button>
+              <button className={activePage === 'analyze' ? 'active' : ''} onClick={() => setActivePage('analyze')}>Identifier un médicament</button>
+              <button className={activePage === 'analysis-history' ? 'active' : ''} onClick={() => setActivePage('analysis-history')}>Historique des recherches</button>
               <button className={activePage === 'reminders' ? 'active' : ''} onClick={() => setActivePage('reminders')}>Horaires enregistrés</button>
               <button className={activePage === 'profile' ? 'active' : ''} onClick={() => setActivePage('profile')}>Mon dossier</button>
               <button className={activePage === 'prescriptions' ? 'active' : ''} onClick={() => setActivePage('prescriptions')}>Ordonnances</button>
